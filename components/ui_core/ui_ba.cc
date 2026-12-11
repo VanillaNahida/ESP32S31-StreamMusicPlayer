@@ -279,9 +279,31 @@ ui_ba_dialog_t ui_ba_open_in(lv_obj_t *parent, const char *title, int width_pct,
 
     lv_obj_t *scrim = lv_obj_create(parent);
     lv_obj_remove_style_all(scrim);
-    lv_obj_set_size(scrim, LV_PCT(100), LV_PCT(100));
-    lv_obj_set_style_bg_color(scrim, lv_color_hex(BA_SCRIM), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(scrim, LV_OPA_60, LV_PART_MAIN);
+    /*
+     * ★ 遮罩必须**脱离父容器的布局**，并覆盖整个屏幕。
+     *
+     * 设置页的 screen 本身是 flex column（as_page_shell），scrim 如果只是普通
+     * 子对象，会被排到"标题栏 + body"之后、高度按屏幕内容区（432）计算 ——
+     * 结果就是 2026-12 真机照片里的样子：卡片整体下移一百多像素，键盘被挤出
+     * 屏幕底部只剩三行，点密码框也够不到键盘。
+     *
+     * FLOATING 让父布局跳过它；再把坐标补偿 -padding，从屏幕 (0,0) 开始铺满
+     * 整个显示区（而不是父容器的内容区）。layer_top 没有 padding，行为不变。
+     */
+    lv_obj_add_flag(scrim, LV_OBJ_FLAG_FLOATING);
+    const int32_t pad_l = lv_obj_get_style_pad_left(parent, LV_PART_MAIN);
+    const int32_t pad_t = lv_obj_get_style_pad_top(parent, LV_PART_MAIN);
+    const int32_t pad_r = lv_obj_get_style_pad_right(parent, LV_PART_MAIN);
+    const int32_t pad_b = lv_obj_get_style_pad_bottom(parent, LV_PART_MAIN);
+    lv_obj_set_pos(scrim, -pad_l, -pad_t);
+    lv_obj_set_size(scrim,
+                    lv_obj_get_content_width(parent) + pad_l + pad_r,
+                    lv_obj_get_content_height(parent) + pad_t + pad_b);
+    /*
+     * 弹层背景**不压暗**（2026-12 需求）：整屏 rgba 混合在软渲染下是 800×480
+     * 逐像素运算，进场/退场期间每帧都要重算。这里只留一个透明遮罩负责
+     * "点空白关闭"和挡住下层触摸，视觉上靠卡片自身的对比度。
+     */
     lv_obj_remove_flag(scrim, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(scrim, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(scrim, ba_scrim_clicked, LV_EVENT_CLICKED, NULL);
@@ -300,13 +322,10 @@ ui_ba_dialog_t ui_ba_open_in(lv_obj_t *parent, const char *title, int width_pct,
     lv_obj_set_style_bg_color(card, lv_color_hex(BA_CARD), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_radius(card, BA_CARD_RADIUS, LV_PART_MAIN);
-    /* 投影：卡片浮在压暗的背景上才有 BA 那种"贴纸"感。
-     * ⚠ 本工程 LV_DRAW_SW_SHADOW_CACHE_SIZE=0（阴影不缓存、每帧重算），
-     *   所以别把 shadow_width 调大 —— 进场动画期间卡片是逐帧重绘的。 */
-    lv_obj_set_style_shadow_width(card, UI_PX_H(26), LV_PART_MAIN);
-    lv_obj_set_style_shadow_color(card, lv_color_hex(0x000000), LV_PART_MAIN);
-    lv_obj_set_style_shadow_opa(card, LV_OPA_50, LV_PART_MAIN);
-    lv_obj_set_style_shadow_ofs_y(card, UI_PX_H(8), LV_PART_MAIN);
+    /*
+     * **不做投影**（2026-12 需求）：LV_DRAW_SW_SHADOW_CACHE_SIZE=0，阴影每帧
+     * 重新计算，而进场动画期间卡片本来就逐帧重绘 —— 这块开销与观感收益不成比例。
+     */
     lv_obj_set_style_clip_corner(card, true, LV_PART_MAIN);
     lv_obj_set_style_pad_all(card, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_row(card, 0, LV_PART_MAIN);

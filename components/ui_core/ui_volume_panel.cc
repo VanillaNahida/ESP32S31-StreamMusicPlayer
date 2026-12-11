@@ -12,7 +12,7 @@
  *
  * 条内布局（按需求：上方数值、下方图标）：
  *   ┌────┐
- *   │ 55 │  ← 当前音量数值（深色药丸底，压在琥珀填充或深色底槽上都清楚）
+ *   │ 55 │  ← 当前音量数值（深色药丸底，压在白色填充或深色底槽上都清楚）
  *   │    │
  *   │ ▓▓ │  ← 填充自下而上长
  *   │ 🔊 │  ← 音量图标（随音量在 静音/中/最大 之间切换）
@@ -52,12 +52,15 @@ static const char *TAG = "ui_vol";
 #define VP_TICK_MS    100            /* 自动缩回巡检周期 */
 #define VP_STEP       5              /* 硬件 VOL± 每次步进的音量百分比（一格） */
 #define VP_KEY_TICK   40             /* 抽按键步进的周期（ms），任意任务写入、这里消费 */
+#define VP_FILL_ANIM_MS 160          /* 按键改音量时填充条的过渡时长（ms） */
 
 /*
- * 图标切换门限：>= 该值用"中音量"图标，>= VP_ICON_LOUD 用"最大音量"。
+ * 图标切换门限：>= VP_ICON_LOUD 用"最大音量"图标，其余（>0）用"中音量"。
  * 单调、无回滞，音量来回扫不会闪烁。
+ *
+ * 颜色**固定白色**（2026-12 需求）：以前音量 >= 34 会把图标切成琥珀色，
+ * 同一根条子在不同音量下一会儿白一会儿黄，看起来像两套状态。
  */
-#define VP_ICON_LOW   34
 #define VP_ICON_LOUD  67
 
 static lv_obj_t   *s_panel;
@@ -100,7 +103,59 @@ static void vp_apply_cb(float v, void *user)
     }
 }
 
-static void vp_refresh(void)
+/* 填充条当前显示的百分比：瞬时设置与按键动画都记在这里，动画从它起步 */
+static int s_fill_shown = -1;
+
+/* 音量图标跟档位走：静音 / 中 / 最大。颜色固定白色，不随音量变色 */
+static void vp_icon_update(int vol)
+{
+    if (!s_icon) {
+        return;
+    }
+    const char *sym;
+    if (vol == 0) {
+        sym = LV_SYMBOL_MUTE;
+    } else if (vol < VP_ICON_LOUD) {
+        sym = LV_SYMBOL_VOLUME_MID;
+    } else {
+        sym = LV_SYMBOL_VOLUME_MAX;
+    }
+    lv_label_set_text(s_icon, sym);
+    lv_obj_set_style_text_color(s_icon, UI_COLOR_FG, LV_PART_MAIN);
+}
+
+/* 把填充条摆到 pct%（顶部=100%，所以高度就是百分比），数值标签一起更新 */
+static void vp_fill_apply(int pct)
+{
+    s_fill_shown = pct;
+    if (!s_fill) {
+        return;
+    }
+    lv_obj_set_height(s_fill, LV_PCT(pct));
+    if (s_pct) {
+        char buf[12];
+        snprintf(buf, sizeof(buf), "%d", pct);
+        lv_label_set_text(s_pct, buf);
+    }
+}
+
+/* lv_anim 的 exec：把动画当前值写进填充条（数值标签跟着走） */
+static void vp_fill_anim_cb(void *var, int32_t v)
+{
+    (void)var;
+    vp_fill_apply((int)v);
+}
+
+/*
+ * 刷新填充条与图标。
+ *
+ *   animate = false：立即到位 —— 拖动跟手（1:1）、面板初次显示、拖动打断动画；
+ *   animate = true ：从当前显示值缓出到新音量 —— 硬件 VOL± 按键用。
+ *
+ * 按键长按会以 40 ms 的周期连续步进：每次先 lv_anim_delete 再从**当前显示值**
+ * 重新起步，所以连续按是连贯的滑动，不会回跳、不会叠加。
+ */
+static void vp_refresh(bool animate)
 {
     if (!s_fill) {
         return;
@@ -108,33 +163,24 @@ static void vp_refresh(void)
     int vol = audio_service_get_volume();
     if (vol < 0)   vol = 0;
     if (vol > 100) vol = 100;
-    /* 填充自下而上增长：顶部=100%，所以高度就是百分比 */
-    lv_obj_set_height(s_fill, LV_PCT(vol));
-    if (s_pct) {
-        char buf[12];
-        snprintf(buf, sizeof(buf), "%d", vol);
-        lv_label_set_text(s_pct, buf);
+
+    vp_icon_update(vol);
+
+    if (!animate || s_fill_shown < 0 || s_fill_shown == vol) {
+        lv_anim_delete(s_fill, vp_fill_anim_cb);
+        vp_fill_apply(vol);
+        return;
     }
-    if (s_icon) {
-        /* 音量图标跟档位走：静音 / 中 / 最大 —— 0 时同时换成暗色，一眼看出是静音 */
-        const char *sym;
-        lv_color_t  col;
-        if (vol == 0) {
-            sym = LV_SYMBOL_MUTE;
-            col = UI_COLOR_FG_DIM;
-        } else if (vol < VP_ICON_LOW) {
-            sym = LV_SYMBOL_VOLUME_MID;
-            col = UI_COLOR_FG;
-        } else if (vol < VP_ICON_LOUD) {
-            sym = LV_SYMBOL_VOLUME_MID;
-            col = UI_COLOR_ACCENT;
-        } else {
-            sym = LV_SYMBOL_VOLUME_MAX;
-            col = UI_COLOR_ACCENT;
-        }
-        lv_label_set_text(s_icon, sym);
-        lv_obj_set_style_text_color(s_icon, col, LV_PART_MAIN);
-    }
+
+    lv_anim_delete(s_fill, vp_fill_anim_cb);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_fill);
+    lv_anim_set_values(&a, s_fill_shown, vol);
+    lv_anim_set_duration(&a, VP_FILL_ANIM_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_exec_cb(&a, vp_fill_anim_cb);
+    lv_anim_start(&a);
 }
 
 /* 触点 y → 音量百分比。必须用屏幕绝对坐标（与控制中心滑条同一个坑） */
@@ -159,19 +205,26 @@ static void vp_follow_pointer(void)
     /* 顶部 = 100%，往上拖就是变大，与填充增长方向一致 */
     int vol = 100 - rel * 100 / h;
     audio_service_set_volume(vol);
-    vp_refresh();
+    vp_refresh(false);   /* 手指拖动必须 1:1 跟手，不能补过渡动画 */
 }
 
-void ui_volume_show(void)
+/* 显示面板。animate=true 只给按键路径用：填充条从旧音量缓出到新音量 */
+static void vp_present(bool animate)
 {
     if (!s_panel) {
         return;
     }
-    vp_refresh();
+    vp_refresh(animate);
     vp_touch();                 /* 重新开始"没人碰就缩回"的计时 */
     s_visible = true;
     lv_obj_move_foreground(s_panel);
     ui_spring_set_target(&s_spr_x, (float)(UI_W - VP_W));
+}
+
+void ui_volume_show(void)
+{
+    /* 普通入口（音量键按钮等）直接显示当前音量，不做填充过渡 */
+    vp_present(false);
 }
 
 void ui_volume_hide(void)
@@ -214,7 +267,8 @@ static void vp_key_cb(lv_timer_t *t)
     if (vol < 0)   vol = 0;
     if (vol > 100) vol = 100;
     audio_service_set_volume(vol);
-    ui_volume_show();      /* 按键即弹条，并重新开始自动隐藏计时 */
+    /* 按键即弹条（并重新开始自动隐藏计时），填充条从旧值平滑滑到新值 */
+    vp_present(true);
     /* 用 DEBUG：长按连续调整时这一步会以 ~8 次/秒的频率发生，
      * 走 INFO 会把串口 monitor 刷满（按键本身已在 bsp 里按次打 INFO） */
     ESP_LOGD(TAG, "volume key %+d step -> %d%%", (int)steps, vol);
@@ -298,7 +352,8 @@ lv_obj_t *ui_volume_panel_create(lv_obj_t *parent)
     lv_obj_set_height(s_fill, LV_PCT(50));
     lv_obj_align(s_fill, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_style_radius(s_fill, VP_W / 2, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(s_fill, UI_COLOR_ACCENT, LV_PART_MAIN);
+    /* 填充色：白色（2026-12 需求，原来是琥珀色 UI_COLOR_ACCENT） */
+    lv_obj_set_style_bg_color(s_fill, UI_COLOR_FG, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_fill, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_remove_flag(s_fill, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(s_fill, LV_OBJ_FLAG_SCROLLABLE);
@@ -307,7 +362,7 @@ lv_obj_t *ui_volume_panel_create(lv_obj_t *parent)
      * 条内**上方**：当前音量数值。
      *
      * 为什么要给它垫一层深色半透明底：填充条会从下面顶上来，读数背后的颜色
-     * 既可能是琥珀色（已填充）也可能是深色底槽（未填充），任何单一字色都会在
+     * 既可能是白色（已填充）也可能是深色底槽（未填充），任何单一字色都会在
      * 某一端失去对比度；垫一层深色底 + 浅色字则两种情况都清晰。
      * 面板净宽只有 VP_W - 2*VP_PAD，所以这里用 16 px 字体（"100" 约 30 px 宽），
      * 刚好落在面板顶部半圆的有效宽度里。
@@ -335,7 +390,7 @@ lv_obj_t *ui_volume_panel_create(lv_obj_t *parent)
      */
     s_icon = lv_label_create(s_panel);
     lv_obj_set_style_text_font(s_icon, UI_FONT_NUM, LV_PART_MAIN);
-    lv_obj_set_style_text_color(s_icon, UI_COLOR_ACCENT, LV_PART_MAIN);
+    lv_obj_set_style_text_color(s_icon, UI_COLOR_FG, LV_PART_MAIN);   /* 固定白色 */
     lv_obj_set_style_text_align(s_icon, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_obj_set_style_bg_color(s_icon, lv_color_hex(0x000000), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_icon, LV_OPA_60, LV_PART_MAIN);
@@ -352,7 +407,7 @@ lv_obj_t *ui_volume_panel_create(lv_obj_t *parent)
     lv_timer_create(vp_key_cb, VP_KEY_TICK, NULL);
     lv_timer_create(vp_tick_cb, VP_TICK_MS, NULL);
 
-    vp_refresh();
+    vp_refresh(false);
     ESP_LOGI(TAG, "volume panel ready (w=%d h=%d y=%d)", (int)VP_W, (int)VP_H,
              (int)((UI_H - VP_H) / 2));
     return s_panel;

@@ -4,8 +4,9 @@
  * 版面出处：assets/UIDesign/在线音乐主界面.svg（顶栏 / 页签 / 下划线 / 列表行）。
  *
  * 实现要点（每条都踩过坑）：
- *   1) 四页并排放在 s_host 里（LVGL 把子对象裁剪在父对象范围内），切页 = 一条
- *      lv_anim 把四页的 x 一起平移，220 ms 缓出 —— 与 ui_router 同节奏。
+ *   1) 四页并排放在 s_host 里（LVGL 把子对象裁剪在父对象范围内），切页 = 直接
+ *      把四页的 x 摆到目标位置。**不做滑动过渡动画**（2026-12 需求，与
+ *      ui_router 的页面切换一致），点页签/横滑立刻换页。
  *   2) **页签下划线**是页签容器里的一个独立对象（IGNORE_LAYOUT，不参与 flex），
  *      每次切页按当前页签的真实坐标重新摆 —— 文字宽度随语言/字号变，不能写死。
  *   3) **详情模式**：页签收起、宿主从 y=118 上移到 y=88（设计稿里详情页的清单就从
@@ -28,8 +29,6 @@
 #include "ao_provider.h"
 #include "ao_style.h"
 
-#define PAGE_ANIM_MS  220        /* 四页左右滑动的动画时长（与 ui_router 同节奏） */
-
 /* 设计稿坐标 */
 #define D_X(n) UI_PX_W(n)
 #define D_Y(n) UI_PX_H(n)
@@ -47,9 +46,8 @@ static lv_obj_t *s_title;        /* 头部标题（详情模式换成"歌单"）
 static lv_obj_t *s_host;         /* 四页的宿主（负责裁剪，页宽也从它取） */
 static lv_obj_t *s_page[4];      /* 四个页容器 */
 static int       s_page_cur;     /* 当前页 0..3 */
-static int32_t   s_page_off;     /* 当前平移量（px）—— 动画的起始值 */
+static int32_t   s_page_off;     /* 当前平移量（px）—— 上一次摆好的位置 */
 static bool      s_detail;       /* 是否在歌单详情模式 */
-static int       s_anim_anchor;  /* 动画载体（内容无意义，只给 lv_anim 用） */
 
 /* ================================================================ 骨架 / 切页 */
 
@@ -58,9 +56,9 @@ static void pager_gesture(lv_event_t *e)
     (void)e;
     const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
     if (dir == LV_DIR_LEFT) {
-        ao_page_show(s_page_cur + 1, true);      /* 手指向左划 → 看右边那一页 */
+        ao_page_show(s_page_cur + 1);            /* 手指向左划 → 看右边那一页 */
     } else if (dir == LV_DIR_RIGHT) {
-        ao_page_show(s_page_cur - 1, true);      /* 手指向右划 → 看左边那一页 */
+        ao_page_show(s_page_cur - 1);            /* 手指向右划 → 看左边那一页 */
     }
 }
 
@@ -140,7 +138,7 @@ static void underline_update(void)
     lv_obj_set_size(s_underline, w, D_Y(3));
 }
 
-void ao_page_show(int which, bool animate)
+void ao_page_show(int which)
 {
     if (!s_host) {
         return;
@@ -176,19 +174,8 @@ void ao_page_show(int which, bool animate)
         w = lv_display_get_horizontal_resolution(NULL);
     }
     const int32_t target = (int32_t)s_page_cur * w;
-    if (!animate || target == s_page_off) {
-        slide_exec_cb(NULL, target);
-        return;
-    }
-    lv_anim_t a;
-    lv_anim_init(&a);
-    /* var 只是 anim 的载体，exec 里按下标同时挪四页 */
-    lv_anim_set_var(&a, &s_anim_anchor);
-    lv_anim_set_values(&a, s_page_off, target);
-    lv_anim_set_duration(&a, PAGE_ANIM_MS);
-    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-    lv_anim_set_exec_cb(&a, slide_exec_cb);
-    lv_anim_start(&a);
+    /* 立即换页：不做滑动过渡（2026-12 需求），四页一次性摆到目标位置 */
+    slide_exec_cb(NULL, target);
 }
 
 int ao_pages_current(void)
@@ -205,7 +192,7 @@ bool ao_pages_in_detail(void)
 static void tab_clicked(lv_event_t *e)
 {
     const int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    ao_page_show(idx, true);
+    ao_page_show(idx);
 }
 
 void ao_pages_build_tabs(lv_obj_t *tabs)

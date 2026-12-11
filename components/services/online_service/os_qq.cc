@@ -21,6 +21,7 @@
 #include <strings.h>
 #include <time.h>
 
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "mbedtls/base64.h"
@@ -41,7 +42,7 @@ static const char *TAG = "qq";
 static char    s_cred[QQ_CRED_MAX];
 static bool    s_loaded;
 static bool    s_expired;
-static char    s_hdr[QQ_HDR_MAX];
+static EXT_RAM_BSS_ATTR char s_hdr[QQ_HDR_MAX];
 static char    s_musicid[24];
 static char    s_euin[192];
 static char    s_nick[64];
@@ -365,7 +366,7 @@ static esp_err_t qq_request(http_verb_t verb, const char *path, bool with_cred, 
     }
 
     /* static 而不是栈上：工作线程栈只有 16 KB，这里 base(96)+path(≤512) */
-    static char url[1024];
+    static EXT_RAM_BSS_ATTR char url[1024];
     const int n = snprintf(url, sizeof(url), "%s%s", online_netease_api_base(), path);
     if (n <= 0 || n >= (int)sizeof(url)) {
         return ESP_ERR_INVALID_SIZE;

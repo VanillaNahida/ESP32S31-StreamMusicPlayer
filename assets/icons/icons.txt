@@ -23,6 +23,8 @@
 assets/icons/netease.png            netease_logo        96
 assets/MomoTalk.png                 momotalk_logo       96
 assets/icons/gallery.png            gallery_logo        96     # 图库 App 桌面图标
+# 相机 App（2026-12 用户给的 assets/Camera.png，256x256 RGBA，直接缩到 96）
+assets/Camera.png                   camera_logo         96
 # QQ 音乐（与网易云并排放在桌面；源图 240x240 调色板 PNG，缩到 96）
 assets/icons/qqmusic.png            qqmusic_logo        96
 # 文件管理里「图片文件」那一行的小图标（24 px，与 16 px 字形图标视觉同档）
@@ -70,4 +72,3 @@ assets/icons/heart_hollow.svg       heart_off           26
 # 按白色烘，按钮上按当前输出 recolor（扬声器 / 蓝牙 / USB / 静音各一色）；
 # 边长与 music_view_make_icon_btn() 里那批 20 px 字形图标同档。
 assets/icons/out_device.svg         out_device          20
-

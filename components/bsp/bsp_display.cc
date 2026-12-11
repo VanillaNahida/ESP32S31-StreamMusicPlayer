@@ -74,22 +74,22 @@ esp_err_t bsp_display_register_lvgl(lv_display_t **out_disp)
     disp_cfg.tear_avoid_mode = lcd_tear_mode(lcd_cfg->sub_cfg.rgb.panel_config.num_fbs);
 
     /*
-     * 绘制缓冲（LVGL 画一"条"，再 flush 给面板）。
+     * 绘制缓冲 = 整屏一行不拆，一次 flush 交完整帧。
      *
-     * 默认宏给的是 buffer_height = 50 且 use_psram = false：
-     *   - 480 行 ÷ 50 = 一帧要 **10 次 flush**，每次 80 KB。滑屏动画每帧都是整屏
-     *     重绘，这 10 次调用的固定开销（每次都要按区域做 cache 回写 + 提交面板
-     *     传输）是实打实的白给；
-     *   - 80 KB 还占的是**内部 RAM** —— 本工程内部 RAM 只有 ~300 KB，WiFi/蓝牙/
-     *     音频都在抢。
+     * 2026-12 改：原来是 120 行（192 KB），全屏重绘（控制中心/页面切换）一帧被
+     * 拆成 4 次 flush。问题不在 flush 调用本身，而在 IDF 的 RGB 面板驱动
+     * （esp_lcd_panel_rgb.c 的 rgb_panel_draw_bitmap）：每次 draw_bitmap 都用 CPU
+     * 把绘制缓冲拷进 PSRAM framebuffer，然后对**整个 framebuffer**做一次
+     * `esp_cache_msync`（`bytes_to_flush = v_res * bytes_per_line`，与本次区域无关）。
+     * 4 次 flush 就是 4 × 768 KB 的 cache 回写，全屏动画的 PSRAM 带宽基本被它吃满。
      *
-     * 改成 120 行 × 800 × 2 B = 192 KB，一帧 4 条；放 PSRAM（16 MB，不紧张）。
-     * 依据：esp_lvgl_adapter README「缓冲调优」——提高 buffer_height 减少 flush
-     * 次数、提升吞吐量，代价只是 RAM。
-     *
-     * 想回退/微调就改这两个数：48~120 都合理（越小越省 RAM、flush 越多）。
+     * 改成整屏（lcd_height 行 × 800 × 2 B = 768 KB）后：
+     *   - 一帧只 flush 1 次，只有 1 次全 framebuffer cache 回写；
+     *   - 拷贝变成一次连续的大块 PSRAM→PSRAM，比 4 次 192 KB 更省固定开销。
+     * 代价是 768 KB PSRAM（16 MB，不紧张）；内部 RAM 不占。
+     * 想省内存可先回退到 240 行（384 KB，一帧 2 次 flush），别再低于 120。
      */
-    disp_cfg.profile.buffer_height = 120;
+    disp_cfg.profile.buffer_height = lcd_cfg->lcd_height;
     disp_cfg.profile.use_psram     = true;
 
     /*
@@ -121,6 +121,15 @@ esp_err_t bsp_display_register_lvgl(lv_display_t **out_disp)
         ESP_LOGE(TAG, "esp_lv_adapter_register_display failed");
         return ESP_FAIL;
     }
+
+#if CONFIG_ESP_LVGL_ADAPTER_ENABLE_FPS_STATS
+    /* 串口 `fps` 命令读的是这份统计（ui_core 的刷新率策略定时器里取数） */
+    ret = esp_lv_adapter_fps_stats_enable(s_disp, true);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "fps stats enable failed: %s", esp_err_to_name(ret));
+    }
+#endif
+
     if (out_disp) {
         *out_disp = s_disp;
     }

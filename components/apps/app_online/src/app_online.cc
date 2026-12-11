@@ -99,6 +99,25 @@ static bool online_back_handler(void)
     return true;
 }
 
+/*
+ * ★ 返回键接管是**全局单槽**（ui_back_button_set_handler），不属于路由栈。
+ *   本页在歌单详情里点歌 → app_music_open_player() 压入播放器页；如果这时
+ *   还留着 online_back_handler，点播放器的返回键会先被它吃掉（把**身后**的
+ *   在线页从详情退回列表），播放器页反而退不掉 —— 用户看到的就是
+ *   "退出后回到在线播放主界面，而不是刚才那个歌单"。
+ *   所以进/出本页时成对设置/清空：push 播放器页 → on_exit 清掉；
+ *   pop 回在线页 → on_enter 装回去。
+ */
+static void online_on_enter(void)
+{
+    ui_back_button_set_handler(online_back_handler);
+}
+
+static void online_on_exit(void)
+{
+    ui_back_button_set_handler(NULL);
+}
+
 static lv_obj_t *page_online(void)
 {
     ao_work_set_page_alive(true);   /* 先置位：后面任何请求发布结果时都算"有人要" */
@@ -164,7 +183,7 @@ static lv_obj_t *page_online(void)
      */
     lv_obj_update_layout(scr);
     ao_srch_reset_view();
-    ao_page_show(0, false);
+    ao_page_show(0);
     ao_pl_rebuild();
     ao_srch_rebuild();
     ao_account_rebuild();
@@ -204,14 +223,14 @@ void app_online_register_apps(void)
 {
     static const app_desc_t online = {
         "online", "网易云音乐", LV_SYMBOL_WIFI, 0x3E9E86,
-        page_netease, NULL, NULL, 20, 0,
+        page_netease, online_on_enter, online_on_exit, 20, 0,
         &netease_logo,          /* 桌面图标用网易云的 PNG（gen_icon.py 烘成位图） */
     };
     ui_app_register(&online);
 
     static const app_desc_t qqmusic = {
         "qqmusic", "QQ音乐", LV_SYMBOL_AUDIO, 0x2BB673,
-        page_qqmusic, NULL, NULL, 21, 0,
+        page_qqmusic, online_on_enter, online_on_exit, 21, 0,
         &qqmusic_logo,          /* assets/icons/qqmusic.png 烘成的位图 */
     };
     ui_app_register(&qqmusic);

@@ -26,6 +26,7 @@
 #include <string.h>
 #include <stdlib.h>
 
+#include "esp_attr.h"
 #include "esp_log.h"
 
 #include "ui_core.h"
@@ -104,7 +105,7 @@ typedef struct {
     char text[MT_TEXT_MAX];
 } mt_msg_t;
 
-static mt_msg_t s_msgs[MT_MSG_MAX];
+static EXT_RAM_BSS_ATTR mt_msg_t s_msgs[MT_MSG_MAX];
 static size_t   s_msg_n;
 
 /* 对方的名字（照 MomoTalk.html 的示例） */

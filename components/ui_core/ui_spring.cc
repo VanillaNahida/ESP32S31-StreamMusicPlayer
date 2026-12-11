@@ -216,3 +216,17 @@ bool ui_spring_settled(const ui_spring_t *s)
            fabsf(s->target - s->value) < SPRING_SLEEP_EPS &&
            fabsf(s->velocity) < SPRING_SLEEP_EPS;
 }
+
+bool ui_spring_any_active(void)
+{
+    for (ui_spring_t *s = s_head; s; s = s->next) {
+        if (s->held) {
+            continue;   /* 手指跟手阶段不降帧 */
+        }
+        if (fabsf(s->target - s->value) >= SPRING_SLEEP_EPS ||
+                fabsf(s->velocity) >= SPRING_SLEEP_EPS) {
+            return true;
+        }
+    }
+    return false;
+}

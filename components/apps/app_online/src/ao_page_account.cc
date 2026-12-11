@@ -22,6 +22,7 @@
 #include "ui_metrics.h"
 
 #include "ao_account.h"
+#include "ao_avatar.h"
 #include "ao_common.h"
 #include "ao_overlay.h"
 #include "ao_pages.h"
@@ -67,8 +68,12 @@ static void on_logout_clicked(lv_event_t *e)
     ao_work_submit(OREQ_LOGOUT, NULL);   /* 结果回来才重建（见文件头） */
 }
 
-/* 头像：渐变圆 + 白色人形轮廓（设计稿的默认头像） */
-static void build_avatar(lv_obj_t *card)
+/*
+ * 头像：登录后优先贴 /user/account 返回的 avatarUrl 解出来的图；
+ * 没登录 / 图还没下好 / 解码失败 / QQ（没有头像字段）时，退回设计稿的
+ * "渐变圆 + 白色人形轮廓" 占位。
+ */
+static void build_avatar(lv_obj_t *card, bool logged_in)
 {
     lv_obj_t *av = lv_obj_create(card);
     lv_obj_remove_style_all(av);
@@ -79,37 +84,58 @@ static void build_avatar(lv_obj_t *card)
     lv_obj_set_style_bg_grad_color(av, lv_color_hex(0x5B8C5A), LV_PART_MAIN);
     lv_obj_set_style_bg_grad_dir(av, LV_GRAD_DIR_VER, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(av, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(av, 2, LV_PART_MAIN);
-    lv_obj_set_style_border_color(av, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
-    lv_obj_set_style_border_opa(av, 55, LV_PART_MAIN);
+    /* 圆形裁切：头像原图是方的，clip_corner 会压进圆里（同 app_momotalk） */
+    lv_obj_set_style_clip_corner(av, true, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(av, 0, LV_PART_MAIN);
     lv_obj_remove_flag(av, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(av, LV_OBJ_FLAG_CLICKABLE);
 
-    lv_obj_t *head = lv_obj_create(av);
-    lv_obj_remove_style_all(head);
-    lv_obj_set_size(head, D_Y(28), D_Y(28));
-    lv_obj_set_pos(head, D_Y(26), D_Y(16));
-    lv_obj_set_style_radius(head, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(head, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(head, 230, LV_PART_MAIN);
-    lv_obj_remove_flag(head, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(head, LV_OBJ_FLAG_SCROLLABLE);
+    const lv_image_dsc_t *dsc = logged_in ? ao_avatar_dsc() : NULL;
+    if (dsc) {
+        lv_obj_t *im = lv_image_create(av);
+        lv_image_set_src(im, dsc);
+        lv_obj_center(im);
+        lv_obj_remove_flag(im, LV_OBJ_FLAG_CLICKABLE);
+    } else {
+        lv_obj_t *head = lv_obj_create(av);
+        lv_obj_remove_style_all(head);
+        lv_obj_set_size(head, D_Y(28), D_Y(28));
+        lv_obj_set_pos(head, D_Y(26), D_Y(16));
+        lv_obj_set_style_radius(head, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(head, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(head, 230, LV_PART_MAIN);
+        lv_obj_remove_flag(head, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(head, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *body = lv_obj_create(av);
-    lv_obj_remove_style_all(body);
-    lv_obj_set_size(body, D_Y(52), D_Y(30));
-    lv_obj_set_pos(body, D_Y(14), D_Y(50));
-    lv_obj_set_style_radius(body, D_Y(15), LV_PART_MAIN);
-    lv_obj_set_style_bg_color(body, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(body, 230, LV_PART_MAIN);
-    lv_obj_remove_flag(body, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(body, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_t *body = lv_obj_create(av);
+        lv_obj_remove_style_all(body);
+        lv_obj_set_size(body, D_Y(52), D_Y(30));
+        lv_obj_set_pos(body, D_Y(14), D_Y(50));
+        lv_obj_set_style_radius(body, D_Y(15), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(body, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(body, 230, LV_PART_MAIN);
+        lv_obj_remove_flag(body, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(body, LV_OBJ_FLAG_SCROLLABLE);
+    }
+
+    /* 白 55% 的 2 px 描边：作为**兄弟**对象画在头像上面，不会被 clip_corner 裁掉 */
+    lv_obj_t *ring = lv_obj_create(card);
+    lv_obj_remove_style_all(ring);
+    lv_obj_set_pos(ring, AVATAR_X, AVATAR_Y);
+    lv_obj_set_size(ring, AVATAR_SIDE, AVATAR_SIDE);
+    lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(ring, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(ring, 2, LV_PART_MAIN);
+    lv_obj_set_style_border_color(ring, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+    lv_obj_set_style_border_opa(ring, 55, LV_PART_MAIN);
+    lv_obj_remove_flag(ring, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(ring, LV_OBJ_FLAG_SCROLLABLE);
 }
 
 static void build_card(lv_obj_t *page, bool logged_in)
 {
     lv_obj_t *card = ao_style_card(page, CARD_X, CARD_Y, CARD_W, CARD_H, D_Y(16));
-    build_avatar(card);
+    build_avatar(card, logged_in);
 
     const char *nick = ao_login_name();
     const char *fallback = ao_is_qq() ? "QQ 音乐账号" : "网易云账号";
@@ -231,6 +257,23 @@ void ao_account_rebuild(void)
         ao_login_state_reload();
     }
     const bool in = ao_logged_in();
+    /*
+     * 头像：先决定"这张卡该显示谁的头像"，再建控件。
+     * 页面刚被 lv_obj_clean 清过，此时释放旧 dsc 是安全的（lv_image 已删）。
+     *   - 未登录 / QQ（没有头像字段）→ 释放，显示占位；
+     *   - 已登录但 URL 还没从 NVS/网络到 → 释放，先占位，结果回来再重建；
+     *   - 有 URL → 交给 ao_avatar 异步抓；已缓存同一张则直接复用。
+     */
+    if (in && !ao_is_qq()) {
+        ao_avatar_sync();
+        if (ao_avatar_url()[0]) {
+            ao_avatar_want(ao_avatar_url());
+        } else {
+            ao_avatar_release();
+        }
+    } else {
+        ao_avatar_release();
+    }
     build_card(s_page, in);
     build_actions(s_page, in);
 }
@@ -250,4 +293,6 @@ lv_obj_t *ao_account_build(lv_obj_t *parent)
 void ao_account_clear(void)
 {
     s_page = NULL;
+    /* 控件已随 screen 销毁（ao_pages_clear 先删子对象），这时释放 dsc 安全 */
+    ao_avatar_release();
 }

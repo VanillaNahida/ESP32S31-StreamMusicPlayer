@@ -61,28 +61,36 @@ static void settings_tick(lv_timer_t *t)
     char buf[72];
 
     if (!wifi_service_is_enabled()) {
-        as_label_set_if_changed(s_sum[SET_WIFI], "已关闭");
-    } else switch (wifi_service_state()) {
-    case WIFI_ST_CONNECTED:
-        snprintf(buf, sizeof(buf), "已连接 %s", wifi_service_conn_ssid());
-        break;
-    case WIFI_ST_CONNECTING:
-        snprintf(buf, sizeof(buf), "连接中 %s", wifi_service_conn_ssid());
-        break;
-    case WIFI_ST_SCANNING:
-        snprintf(buf, sizeof(buf), "扫描中…");
-        break;
-    case WIFI_ST_FAILED:
-        snprintf(buf, sizeof(buf), "连接失败");
-        break;
-    case WIFI_ST_UNINIT:
-        snprintf(buf, sizeof(buf), "初始化中…");
-        break;
-    default:
-        snprintf(buf, sizeof(buf), "未连接");
-        break;
+        /*
+         * ★ 这里必须是完整的 if/else：以前写成 "if (...) {...} else switch (...)"
+         *   之后仍然无条件执行下面的 as_label_set_if_changed(buf)，而关掉开关时
+         *   buf 一次都没被赋值 —— 设置主页那行就显示成栈上的乱码。
+         *   现在关掉开关直接显示"未开启"，也不再碰 buf。
+         */
+        as_label_set_if_changed(s_sum[SET_WIFI], "未开启");
+    } else {
+        switch (wifi_service_state()) {
+        case WIFI_ST_CONNECTED:
+            snprintf(buf, sizeof(buf), "已连接 %s", wifi_service_conn_ssid());
+            break;
+        case WIFI_ST_CONNECTING:
+            snprintf(buf, sizeof(buf), "连接中 %s", wifi_service_conn_ssid());
+            break;
+        case WIFI_ST_SCANNING:
+            snprintf(buf, sizeof(buf), "扫描中…");
+            break;
+        case WIFI_ST_FAILED:
+            snprintf(buf, sizeof(buf), "连接失败");
+            break;
+        case WIFI_ST_UNINIT:
+            snprintf(buf, sizeof(buf), "初始化中…");
+            break;
+        default:
+            snprintf(buf, sizeof(buf), "未连接");
+            break;
+        }
+        as_label_set_if_changed(s_sum[SET_WIFI], buf);
     }
-    as_label_set_if_changed(s_sum[SET_WIFI], buf);
 
     if (bt_service_state() == BT_ST_FAILED) {
         snprintf(buf, sizeof(buf), "不可用");

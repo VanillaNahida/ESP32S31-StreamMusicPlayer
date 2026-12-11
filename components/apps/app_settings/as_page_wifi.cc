@@ -140,34 +140,58 @@ static void wifi_open_pw(const char *ssid)
      * ★ 浮层挂在**当前页面 screen** 上（ui_ba_open_in 的第一个参数），不是
      *   lv_layer_top()：设置页是可以被 pop 掉的，挂在 layer_top 上的浮层会跟着
      *   用户跑到别的页面去，而它的回调还指着本页的状态。
-     * 卡片停在上半屏，下半屏留给 LVGL 自带键盘。
+     * 卡片贴屏幕最上方（状态栏下面），键盘占满卡片下方的剩余空间 ——
+     * 以前键盘固定 52% 高、贴底，卡片一高就把"连接/取消"按钮压在键盘下面，
+     * 点不到按钮（2026-12 用户报）。
      */
     lv_obj_t *scr = lv_screen_active();
-    s_pw_dlg = ui_ba_open_in(scr, "连接 Wi-Fi", 64, LV_ALIGN_TOP_MID, UI_PX_H(8));
+    s_pw_dlg = ui_ba_open_in(scr, "连接 Wi-Fi", 64, LV_ALIGN_TOP_MID,
+                             UI_STATUSBAR_H + UI_PX_H(4));
     s_pw_overlay = s_pw_dlg.scrim;
     lv_obj_add_event_cb(s_pw_overlay, on_pw_overlay_deleted, LV_EVENT_DELETE, NULL);
     ui_ba_on_close(&s_pw_dlg, [](void *user) { (void)user; pw_close(); }, NULL);
+
+    /*
+     * 浮层改成**纵向 flex 布局**：卡片（LV_SIZE_CONTENT）在上、键盘用 flex_grow
+     * 占满卡片下方的剩余高度。
+     *
+     * 为什么不手工量卡片高度再摆键盘：卡片高度是运行期算出来的，在点击事件里
+     * 调 lv_obj_update_layout() 偶尔拿不到稳定值（量成 0 时键盘会盖住卡片，
+     * 量成整屏高时键盘会被放到屏幕外 → 看起来就是"点密码框键盘打不开"）。
+     * 交给布局引擎后卡片和键盘永远不重叠，也不依赖调用时机。
+     */
+    lv_obj_set_flex_flow(s_pw_overlay, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(s_pw_overlay, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_top(s_pw_overlay, UI_STATUSBAR_H + UI_PX_H(4), LV_PART_MAIN);
+    lv_obj_set_style_pad_bottom(s_pw_overlay, UI_PX_H(4), LV_PART_MAIN);
+    lv_obj_set_style_pad_row(s_pw_overlay, UI_PX_H(6), LV_PART_MAIN);
 
     char tip[WIFI_SSID_MAX + 32];
     snprintf(tip, sizeof(tip), "请输入 %.32s 的密码", s_pw_ssid);
     ui_ba_text(s_pw_dlg.body, tip);
 
-    s_pw_ta = ui_ba_input(s_pw_dlg.body, "密码（留空 = 用已保存的密码连接）", NULL);
+    s_pw_ta = ui_ba_input(s_pw_dlg.body, "请输入WiFi密码（留空则用已保存的密码连接）", NULL);
     lv_textarea_set_password_mode(s_pw_ta, true);
     lv_textarea_set_max_length(s_pw_ta, 63);
 
-    ui_ba_hint(s_pw_dlg.body, "※按键盘上的 ✓ 直接连接，留空则用已保存的密码重连。");
+    ui_ba_hint(s_pw_dlg.body, "※输完密码后请按键盘上的对勾连接网络。");
 
     ui_ba_btn(s_pw_dlg.btn_row, "取消", false, on_pw_cancel, NULL);
     ui_ba_btn(s_pw_dlg.btn_row, "连接", true, on_pw_ready, s_pw_ssid);
 
     lv_obj_t *kb = lv_keyboard_create(s_pw_overlay);
-    lv_obj_set_size(kb, LV_PCT(100), UI_PCT_Y(52));
-    lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
+    /* 宽度占满、高度交给 flex_grow（基线 0 + 拉伸，见上面的布局说明） */
+    lv_obj_set_width(kb, LV_PCT(100));
+    lv_obj_set_height(kb, 0);
+    lv_obj_set_style_flex_grow(kb, 1, LV_PART_MAIN);
     lv_keyboard_set_textarea(kb, s_pw_ta);
     /* 键盘自带的 OK / 关闭键对应 READY / CANCEL 事件（传的是浮层自己那份 SSID） */
     lv_obj_add_event_cb(kb, on_pw_ready, LV_EVENT_READY, s_pw_ssid);
     lv_obj_add_event_cb(kb, on_pw_cancel, LV_EVENT_CANCEL, NULL);
+
+    /* 布局跑完后再刷一次，保证点击密码框时键盘已经在卡片下方 */
+    lv_obj_update_layout(s_pw_overlay);
 }
 
 static void on_wifi_ap_click(lv_event_t *e)
@@ -271,8 +295,11 @@ static void wifi_tick(lv_timer_t *t)
     case WIFI_ST_SCANNING:   snprintf(buf, sizeof(buf), "扫描中…"); break;
     case WIFI_ST_CONNECTING: snprintf(buf, sizeof(buf), "正在连接 %s …", wifi_service_conn_ssid()); break;
     case WIFI_ST_CONNECTED:
-        snprintf(buf, sizeof(buf), "已连接 %s · %s · %d dBm",
-                 wifi_service_conn_ssid(), wifi_service_ip(), wifi_service_rssi());
+        /* 扫描期间**保持"已连接"**：扫描不会断开链路（见 wifi_service_scan_start），
+         * 顺带把"扫描中"标出来，避免看起来像被扫断了 */
+        snprintf(buf, sizeof(buf), "已连接 %s · %s · %d dBm%s",
+                 wifi_service_conn_ssid(), wifi_service_ip(), wifi_service_rssi(),
+                 wifi_service_is_scanning() ? " · 扫描中…" : "");
         break;
     case WIFI_ST_FAILED: {
         /* 把服务里记下的真实原因码翻出来显示（密码错 / 没找到 AP / 加密方式不匹配…），

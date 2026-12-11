@@ -33,6 +33,16 @@ typedef struct page_desc {
 /* 全局 UI 初始化：top layer（状态栏/控制中心/手势/Toast）+ 首页 */
 esp_err_t ui_core_init(void);
 
+/*
+ * 刷新率策略（ui_core_init 里启动）：
+ *   固定 20 ms/帧（= 50 fps 上限），不再按"动画 / 空闲"分档。
+ *   页面切换已无过渡动画，动画期间的局部刷新不需要单独降帧。
+ *
+ * `fps` 来自 esp_lvgl_adapter 的帧统计（约 1 s 更新一次），
+ * 读的是 LVGL 任务缓存的快照，可从任意任务调用。
+ */
+esp_err_t ui_frame_rate_get(uint32_t *fps, uint32_t *period_ms);
+
 /* 压栈。**描述符内容会被拷贝**，因此可以安全地传栈上临时量；
  * 但 page->create 返回的 screen 由 router 接管（pop 时销毁）。
  * page->id 必须指向静态存储期字符串（会被日志/查找使用）。 */

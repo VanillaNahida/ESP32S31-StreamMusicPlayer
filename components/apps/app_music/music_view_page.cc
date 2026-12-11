@@ -538,7 +538,21 @@ lv_obj_t *music_view_player_build(void)
     lv_obj_set_style_text_font(artist, UI_FONT_SMALL, LV_PART_MAIN);
     lv_obj_set_style_text_color(artist, C_WHITE, LV_PART_MAIN);
     lv_obj_set_style_text_opa(artist, LV_OPA_60, LV_PART_MAIN);
-    lv_label_set_long_mode(artist, LV_LABEL_LONG_DOT);
+    /*
+     * 歌手：**不换行、过长横向跑马灯，并固定单行高度**（2026-12 用户）。
+     *
+     * 不能继续用 LV_LABEL_LONG_DOT：DOTS 只有在"高度已经被限制"时才截断，
+     * 这里的 artist 没有固定高度，长歌手名会自己长成多行（y=336 往下一直长），
+     * 视觉上压到 y=371 的进度条抓取区。
+     *
+     * SCROLL_CIRCULAR 会让 label->expand=1：文本始终保持单行，宽度固定 TEXT_W，
+     * 短名字不超宽时 LVGL 不会启动动画（静态显示，换曲换短名也会自动停滚）。
+     * 速度 40 px/s，单程 1.2~10 s；循环间隔由 LVGL 的 3 个空格间隙给出。
+     */
+    lv_label_set_long_mode(artist, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_obj_set_height(artist, lv_font_get_line_height(UI_FONT_SMALL));
+    lv_obj_set_style_anim_duration(artist, lv_anim_speed_clamped(40, 1200, 10000),
+                                   LV_PART_MAIN);
 
     /* ★ 必须登记进控件表：换曲时 set_now_playing() 要靠它刷新
      * （漏绑的表现是"首次进页面正常、之后换曲标题不动"）。 */

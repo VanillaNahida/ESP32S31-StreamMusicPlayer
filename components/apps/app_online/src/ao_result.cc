@@ -15,6 +15,7 @@
 
 #include "ao_common.h"
 #include "ao_account.h"
+#include "ao_avatar.h"
 #include "ao_pl_cover.h"
 #include "ao_provider.h"
 #include "ao_model.h"
@@ -294,6 +295,11 @@ void ao_result_poll_cb(lv_timer_t *t)
      * 没人再看就按闲置超时还给 PSRAM（需求："用一段时间未使用则自动释放"）。
      */
     ao_pl_cover_tick(lv_tick_get());
+
+    /* 账号页头像：工作线程解好一张就重画账号页（页面会先摘旧 src 再换 dsc） */
+    if (ao_avatar_tick()) {
+        ao_account_rebuild();
+    }
 
     /*
      * 登录态下的"补拉"：开机后 Wi-Fi 可能还没连上，那次拉歌单/昵称必然失败

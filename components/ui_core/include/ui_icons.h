@@ -51,6 +51,8 @@ LV_IMAGE_DECLARE(gallery_logo);
 /* QQ 音乐，96x96 ARGB8888（来自 assets/icons/qqmusic.png，240x240 原图缩放）。
  * 桌面把它和网易云并排放在一起（app_desc_t.order 20 / 21）。 */
 LV_IMAGE_DECLARE(qqmusic_logo);
+/* 相机，96x96 ARGB8888（来自 assets/Camera.png，256x256 原图缩放） */
+LV_IMAGE_DECLARE(camera_logo);
 
 /* 文件管理列表里「图片文件」那一行的小图标，24x24（来自 assets/icons/gallery.svg）。
  * 素材是单色 #1f1f1f 的方块+山形，直接放在行内 40x40 的圆角色块上，

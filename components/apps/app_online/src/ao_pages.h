@@ -56,9 +56,10 @@ void ao_pages_sync_detail(int page, bool on);
 void ao_pages_set_root(lv_obj_t *root);
 void ao_pages_set_page(int which, lv_obj_t *page);
 
-/* 切页：夹页号、改页签样式、离开搜索页收键盘、220 ms 缓出平移。
+/* 切页：夹页号、改页签样式、离开搜索页收键盘、立即摆到目标位置
+ * （2026-12 去掉滑动过渡动画）。
  * 详情模式下**不允许切页**（返回键先回列表），见实现里的说明。 */
-void ao_page_show(int which, bool animate);
+void ao_page_show(int which);
 /* 当前页号（poll_cb 判断"本页可见吗"用） */
 int  ao_pages_current(void);
 

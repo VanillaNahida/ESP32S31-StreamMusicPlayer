@@ -58,6 +58,8 @@ void ao_daily_loaded(void);
 /* ---------------------------------------------------------------- 账号 / 登录 */
 
 const char *ao_login_name(void);
+/* 已登录账号头像 URL（空 = 未知/未登录/QQ）。来源：online_netease_avatar() 的 NVS 副本 */
+const char *ao_avatar_url(void);
 size_t      ao_acct_pls_count(void);
 bool        ao_acct_pls_busy(void);
 /* 账号歌单列表（LVGL 侧只读；换新/释放都在本模块里做） */
@@ -69,6 +71,10 @@ uint32_t    ao_backoff_ms(void);
 void ao_login_name_sync(void);
 /* 直接写昵称（QQ 的昵称在抓歌单时才拿到） */
 void ao_login_name_set(const char *name);
+/* NVS → s_avatar_url 的补齐（与 ao_login_name_sync 对称；QQ 不填） */
+void ao_avatar_sync(void);
+/* 清内存里的头像 URL（换账号 / 退出 / 未登录时） */
+void ao_avatar_clear(void);
 
 /* 失败：间隔翻倍（上限 60 s）；成功：复位成 5 s */
 void ao_backoff_update(bool ok);

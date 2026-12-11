@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -79,7 +80,7 @@ static void scan_task(void *arg)
         s_count = n;
     }
     s_scan_done = true;        /* 写完全部结果再置标志（UI 侧只读） */
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL); /* 扫描任务栈在 PSRAM，必须用 WithCaps 删除 */
 }
 
 static void scan_start(bool force)
@@ -95,7 +96,9 @@ static void scan_start(bool force)
     s_scan_done = false;
     s_scan_busy = true;
     s_list_ready = false;
-    if (xTaskCreatePinnedToCore(scan_task, "gal_scan", GAL_SCAN_STACK, NULL, 2, NULL, 0) != pdPASS) {
+    /* 只扫 FATFS、不碰 NVS/flash 写：栈放 PSRAM，别抢内部 RAM */
+    if (xTaskCreatePinnedToCoreWithCaps(scan_task, "gal_scan", GAL_SCAN_STACK, NULL, 2, NULL, 0,
+                                        MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGW(TAG, "scan task create failed");
         s_scan_busy = false;
     }

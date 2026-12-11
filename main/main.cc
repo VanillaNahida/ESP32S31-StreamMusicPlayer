@@ -25,6 +25,7 @@
 #include "audio_service.h"
 #include "storage_service.h"   /* 本地曲库 + SD 热插拔监控任务的启动点 */
 #include "app_gallery.h"
+#include "app_camera.h"
 #include "app_music.h"
 #include "app_settings.h"
 #include "app_online.h"
@@ -351,6 +352,7 @@ extern "C" void app_main(void)
     app_online_register_apps();
     app_momotalk_register_apps();
     app_gallery_register();          /* 图库（SD 卡图片浏览） */
+    app_camera_register();           /* 相机（DVP 预览 + JPG 拍照） */
 
     /*
      * UI 框架：状态栏 / 控制中心 / 手势 / 首页（全部在 LVGL 任务上下文建）。

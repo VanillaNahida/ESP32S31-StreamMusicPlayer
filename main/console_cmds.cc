@@ -11,6 +11,7 @@
  *   songinfo <绝对路径>    单个文件：容器/参数/标签/大小/音频数据偏移 + 性能提示
  *   songscan <目录>        递归扫描，一行一个文件（TSV），适合整库统计
  *   playstat               当前播放状态快照（码率/位置/输出路由/流进度）
+ *   fps                    当前 UI 实测 FPS 与刷新周期（50fps 上限 / 20ms）
  *
  * 注意：
  *   - 命令跑在 **REPL 任务**里（不是 LVGL 任务），所以**不能**碰任何 UI 对象；
@@ -35,6 +36,7 @@
                                *   undefined reference（本工程踩过一次同类坑） */
 #include "audio_service.h"
 #include "media_meta.h"
+#include "ui_core.h"          /* ui_frame_rate_get：刷新率策略的只读快照 */
 
 static const char *TAG = "console";
 
@@ -282,6 +284,29 @@ static int cmd_playstat(int argc, char **argv)
     return 0;
 }
 
+/* UI 帧率：读 ui_core 在 LVGL 任务里缓存的快照，不在这里碰 LVGL 对象。
+ * 验证：
+ *   - refr_period_ms 固定为 20（50 fps 上限，见 ui_core.cc）；
+ *   - fps 只在持续重绘时有意义 —— 静止画面 LVGL 不出帧，可能显示 0；
+ *     滚动列表/拖动时应接近 50。 */
+static int cmd_fps(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+
+    uint32_t fps = 0;
+    uint32_t period_ms = 0;
+    esp_err_t err = ui_frame_rate_get(&fps, &period_ms);
+    if (err != ESP_OK) {
+        printf("fps: unavailable (%s)\n", esp_err_to_name(err));
+        return 1;
+    }
+    printf("fps: %u\n", (unsigned)fps);
+    printf("refr_period_ms: %u\n", (unsigned)period_ms);
+    printf("mode: %s\n", period_ms == 20 ? "50fps(cap)" : "custom");
+    return 0;
+}
+
 /* ---------------------------------------------------------------- 注册与启动 */
 
 esp_err_t console_cmds_init(void)
@@ -293,6 +318,8 @@ esp_err_t console_cmds_init(void)
           .hint = "[目录，默认 /sdcard]", .func = &cmd_songscan },
         { .command = "playstat", .help = "打印当前播放状态快照（码率/位置/流进度）",
           .hint = NULL, .func = &cmd_playstat },
+        { .command = "fps", .help = "打印 UI 实测 FPS 与刷新周期（50fps 上限 / 20ms）",
+          .hint = NULL, .func = &cmd_fps },
     };
     for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
         esp_err_t err = esp_console_cmd_register(&cmds[i]);

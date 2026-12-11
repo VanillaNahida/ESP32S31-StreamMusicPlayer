@@ -30,7 +30,8 @@
 #include "internal/os_api.h"
 #include "internal/os_fs.h"
 #include "internal/os_json.h"
-#include "internal/os_login.h"     /* online_netease_cookie / _nickname_set */
+#include "internal/os_login.h"     /* online_netease_cookie / _nickname_set / _avatar_set */
+#include "internal/os_http_client.h" /* http_get_text_ex：头像 CDN 直接下载 */
 #include "internal/os_state.h"
 
 static const char *TAG = "online";
@@ -106,6 +107,11 @@ esp_err_t online_netease_account(online_account_t *out)
             snprintf(out->nickname, sizeof(out->nickname), "%.*s",
                      (int)sizeof(out->nickname) - 1, nick->valuestring);
         }
+        const cJSON *av = cJSON_GetObjectItemCaseSensitive(profile, "avatarUrl");
+        if (cJSON_IsString(av) && av->valuestring) {
+            snprintf(out->avatar_url, sizeof(out->avatar_url), "%.*s",
+                     (int)sizeof(out->avatar_url) - 1, av->valuestring);
+        }
         if (out->uid[0]) {
             ret = ESP_OK;
         }
@@ -116,10 +122,77 @@ esp_err_t online_netease_account(online_account_t *out)
     } else {
         /* 昵称 / uid 落 NVS：重启后 UI 立刻能显示，/likelist 也不用再等这次往返 */
         online_netease_nickname_set(out->nickname);
+        online_netease_avatar_set(out->avatar_url);
         online_netease_uid_set(out->uid);
-        ESP_LOGI(TAG, "account: %s (%s)", out->nickname, out->uid);
+        ESP_LOGI(TAG, "account: %s (%s), avatar %s", out->nickname, out->uid,
+                 out->avatar_url[0] ? "ok" : "missing");
     }
     return ret;
+}
+
+/* 头像 URL 补上缩图参数（没查询串时；带签名的 URL 原样用） */
+static void avatar_url_with_param(const char *base, char *out, size_t cap)
+{
+    const int n = snprintf(out, cap, "%s", base);
+    if (n <= 0 || n >= (int)cap) {
+        out[0] = 0;
+        return;
+    }
+    if (!strchr(out, '?')) {
+        const int w = snprintf(out + n, cap - (size_t)n, "?param=168y168");
+        if (w <= 0 || w >= (int)(cap - (size_t)n)) {
+            out[0] = 0;
+        }
+    }
+}
+
+esp_err_t online_netease_avatar_data(const char *url, uint8_t **out, size_t *out_len)
+{
+    if (!url || !url[0] || !out || !out_len) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *out = NULL;
+    *out_len = 0;
+
+    /*
+     * ★ 头像 CDN 默认是 https://…，但本板（ESP32-S31 + CONFIG_MBEDTLS_HARDWARE_AES
+     *   + CONFIG_MBEDTLS_AES_USE_INTERRUPT）走 https 时 TLS 握手/证书都过了，
+     *   读响应头却稳定报「esp-tls-mbedtls: read error :-0x0087」
+     *   （PSA_ERROR_INVALID_ARGUMENT，7 KB 的小图也会触发）；同一个 CDN 的
+     *   封面 URL 本来就是 http://，一直正常。头像也是**公开图片、不带 cookie**，
+     *   所以优先走 http；万一 CDN 哪天拒绝 http，再退回 https 试一次。
+     */
+    char base_url[ONLINE_URL_MAX + 32];
+    char http_url[ONLINE_URL_MAX + 32];
+    char https_url[ONLINE_URL_MAX + 32];
+    const bool is_https = (strncmp(url, "https://", 8) == 0);
+
+    if (is_https) {
+        snprintf(base_url, sizeof(base_url), "http://%s", url + 8);
+    } else {
+        snprintf(base_url, sizeof(base_url), "%s", url);
+    }
+    avatar_url_with_param(base_url, http_url, sizeof(http_url));
+    if (!http_url[0]) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    esp_err_t err = http_get_text_ex(http_url, (char **)out, out_len, 256 * 1024, 2);
+    if (err == ESP_OK) {
+        return ESP_OK;
+    }
+
+    if (is_https) {
+        avatar_url_with_param(url, https_url, sizeof(https_url));
+        if (https_url[0]) {
+            ESP_LOGW(TAG, "avatar http failed (%s), retry https", esp_err_to_name(err));
+            err = http_get_text_ex(https_url, (char **)out, out_len, 256 * 1024, 2);
+        }
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "avatar download failed (%s): %s", esp_err_to_name(err), http_url);
+    }
+    return err;
 }
 
 esp_err_t online_netease_account_playlists(const char *uid, online_acct_playlist_t *out,

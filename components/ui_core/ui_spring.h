@@ -74,6 +74,11 @@ void ui_spring_release(ui_spring_t *s, float target);
 float ui_spring_value(const ui_spring_t *s);
 bool  ui_spring_settled(const ui_spring_t *s);
 
+/* 是否有弹簧正在收敛（手指接管的 held 不算）。
+ * 2026-12 起刷新率固定 50 fps（20 ms），不再按"动画/空闲"分档；这个查询保留
+ * 给诊断/以后做自适应策略用。 */
+bool  ui_spring_any_active(void);
+
 /* 手动推进所有 spring 一帧（一般不用，timer 会自动驱动） */
 void ui_spring_tick(void);
 

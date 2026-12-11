@@ -581,8 +581,9 @@ static void sd_monitor_start(void)
     s_sd_mounted = bsp_sdcard_is_mounted();
     s_sd_gen = s_sd_mounted ? 1u : 0u;
     s_sd_state = s_sd_mounted ? SD_STATE_READY : SD_STATE_ABSENT;
-    if (xTaskCreate(sd_monitor_task, "sd_mon", SD_MON_TASK_STACK, NULL,
-                    SD_MON_TASK_PRIO, &s_sd_task) != pdPASS) {
+    /* SD 监控只做 SDMMC/FATFS，不写 flash：栈放 PSRAM（省 4 KB 内部 RAM） */
+    if (xTaskCreateWithCaps(sd_monitor_task, "sd_mon", SD_MON_TASK_STACK, NULL,
+                            SD_MON_TASK_PRIO, &s_sd_task, MALLOC_CAP_SPIRAM) != pdPASS) {
         s_sd_task = NULL;
         ESP_LOGW(TAG, "SD monitor task create failed (热插拔不可用)");
     }

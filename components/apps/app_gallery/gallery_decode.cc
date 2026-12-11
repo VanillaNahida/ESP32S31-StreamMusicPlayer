@@ -236,7 +236,7 @@ static void decode_task(void *arg)
     done_clear_locked();
     xSemaphoreGive(s_lock);
     s_task = NULL;
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);   /* 解码任务栈在 PSRAM，必须用 WithCaps 删除 */
 }
 
 void gallery_decode_start(void)
@@ -251,8 +251,10 @@ void gallery_decode_start(void)
             return;
         }
     }
-    if (xTaskCreatePinnedToCore(decode_task, "gal_decode", GAL_DECODE_STACK, NULL,
-                                GAL_DECODE_PRIO, &s_task, GAL_DECODE_CORE) != pdPASS) {
+    /* 只读 SD + 软件/硬件 JPEG 解码：栈放 PSRAM，省 10 KB 内部 RAM */
+    if (xTaskCreatePinnedToCoreWithCaps(decode_task, "gal_decode", GAL_DECODE_STACK, NULL,
+                                        GAL_DECODE_PRIO, &s_task, GAL_DECODE_CORE,
+                                        MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGW(TAG, "decode task create failed");
         s_task = NULL;
     }

@@ -35,6 +35,7 @@
 #include <stdlib.h>
 #include "esp_lv_adapter.h"   /* esp_lv_adapter_lock：状态行可能在 app_main 里更新 */
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_err.h"
 #include "esp_timer.h"
@@ -109,7 +110,7 @@ static void splash_decode_task(void *arg)
                  esp_err_to_name(err), (unsigned)len);
     }
     s_decoded = true;
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 void boot_splash_decode_start(void)
@@ -119,8 +120,8 @@ void boot_splash_decode_start(void)
     }
     s_decode_started = true;
     /* 钉 core 0（app_main 所在核）：core 1 跑 LVGL，别让软解抢帧 */
-    if (xTaskCreatePinnedToCore(splash_decode_task, "splash_dec", SPLASH_DECODE_STACK,
-                                NULL, 3, NULL, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCoreWithCaps(splash_decode_task, "splash_dec", SPLASH_DECODE_STACK,
+                                        NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGW(TAG, "splash decode task create failed");
         s_decoded = true;          /* 不挡住后续流程 */
     }

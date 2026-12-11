@@ -18,6 +18,7 @@ idf_component_register(
         app_online
         app_momotalk
         app_gallery
+        app_camera
         wifi_service
         bt_service
         online_service

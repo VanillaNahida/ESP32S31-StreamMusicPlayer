@@ -8,7 +8,7 @@
 # --------------------
 # 五个预渲染位图字体（sc16 / sc22 / jp1 / jp2 / dict16）原来以 .c 数组编进 app，
 # 合计 2.73 MB，app 槽只剩几十 KB。现在单独开 fonts 分区（data 0x41）：
-#   - app 槽从 12.31 MB(0xC50000) 缩到 9.56 MB(0x990000)，固件实测 9.31 MB，余 261 KB；
+#   - app 槽从 12.31 MB(0xC50000) 缩到 9.56 MB(0x990000)，固件实测 9.41 MB，余 156 KiB；
 #   - fonts 分区 2.75 MB(0x2C0000)，镜像实测 2.73 MB，余 17 KB；
 #   - 运行时 esp_partition_mmap() 直接读，不复制到 RAM（见 components/ui_font）。
 # fonts.bin 由 tools/font/pack_fonts.py 生成，`idf.py flash` 会自动写 fonts 分区。
@@ -18,7 +18,7 @@
 #   0x22000 之前：bootloader/分区表/nvs/otadata/phy_init/coredump
 #   dict     0x38E000 = 3.72 MB（词库 3.71 MB，余 12 KB）
 #   fonts    0x2C0000 = 2.75 MB（字体镜像 2.73 MB，余 17 KB）
-#   mainapp  0x990000 = 9.56 MB（固件 9,759,488 B = 9.31 MB，余 261 KB / 2.7%）
+#   mainapp  0x990000 = 9.56 MB（固件 9,867,008 B = 9.41 MiB，余 160,000 B / 1.6%）
 #
 # Name,     Type, SubType, Offset,   Size,     Flags
 nvs,        data, nvs,      0x9000,   0x6000,

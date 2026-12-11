@@ -192,7 +192,7 @@ static void local_scan_task(void *arg)
     ESP_LOGI(TAG, "local scan: %d entries, queue %u, dir %s (seq %u)",
              got, (unsigned)storage_service_count(), req->dir, (unsigned)req->seq);
     free(req);
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 /* 起一次扫描（LVGL 任务里调）。忙着就把请求排队，由轮询补起 */
@@ -219,7 +219,8 @@ void local_source_scan_start(const char *dir)
     req->seq    = s_scan_seq;
     s_scan_busy = true;
     s_scan_done = false;
-    if (xTaskCreate(local_scan_task, "loc_scan", LOCAL_SCAN_STACK, req, 2, NULL) != pdPASS) {
+    if (xTaskCreateWithCaps(local_scan_task, "loc_scan", LOCAL_SCAN_STACK, req, 2, NULL,
+                            MALLOC_CAP_SPIRAM) != pdPASS) {
         s_scan_busy    = false;
         s_scan_n       = -1;
         s_scan_fail    = true;

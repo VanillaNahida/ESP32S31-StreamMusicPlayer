@@ -284,7 +284,7 @@ static void feed_exit(void)
      * 去 vTaskDelete()（那是 use-after-free，现场表现是随机的 LoadProhibited） */
     s_task = NULL;
     s_run = false;
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);   /* 栈在 PSRAM，普通 vTaskDelete 不会释放外部栈 */
 }
 
 static void feed_task(void *arg)
@@ -573,7 +573,7 @@ void audio_http_stop(void)
          * 提供），那是另一个量级的改动，先按现状 + 醒目日志。
          */
         ESP_LOGW(TAG, "feed task did not exit in 2s, force delete (socket 可能未关闭)");
-        vTaskDelete(s_task);
+        vTaskDeleteWithCaps(s_task);
         s_task = NULL;
     }
     ring_drain();

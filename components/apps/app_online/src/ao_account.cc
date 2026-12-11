@@ -41,6 +41,7 @@ static uint32_t  s_acct_pls_try_tick; /* 上次请求**结束**的时刻 */
 static uint32_t  s_acct_nick_try_tick;/* 上次取昵称**结束**的时刻 */
 static uint32_t  s_acct_backoff_ms = ACCT_RETRY_MS;
 static char      s_login_name[64];    /* 已登录账号昵称（空 = 未知/未登录） */
+static char      s_avatar_url[ONLINE_URL_MAX]; /* 已登录账号头像 URL（空 = 未知） */
 static bool      s_acct_asked;        /* 已经拉过一次账号信息（避免反复请求） */
 
 /* ================================================================ 第 0 页详情 */
@@ -137,6 +138,7 @@ void ao_daily_loaded(void)
 /* ================================================================ 账号 / 登录 */
 
 const char *ao_login_name(void)     { return s_login_name; }
+const char *ao_avatar_url(void)     { return s_avatar_url; }
 size_t      ao_acct_pls_count(void) { return s_acct_pls_n; }
 bool        ao_acct_pls_busy(void)  { return s_acct_pls_busy; }
 uint32_t    ao_backoff_ms(void)     { return s_acct_backoff_ms; }
@@ -170,6 +172,27 @@ void ao_login_name_set(const char *name)
     if (name && name[0]) {
         snprintf(s_login_name, sizeof(s_login_name), "%s", name);
     }
+}
+
+/*
+ * 头像 URL 与昵称同源：/user/account 成功后由 online_service 落 NVS，
+ * 这里只做"NVS → s_avatar_url"的补齐（重启后不必等网络往返）。
+ * QQ 没有这个字段，保持空串（页面用占位头像）。
+ */
+void ao_avatar_sync(void)
+{
+    if (s_avatar_url[0] || ao_is_qq()) {
+        return;
+    }
+    const char *url = online_netease_avatar();
+    if (url && url[0]) {
+        snprintf(s_avatar_url, sizeof(s_avatar_url), "%s", url);
+    }
+}
+
+void ao_avatar_clear(void)
+{
+    s_avatar_url[0] = 0;
 }
 
 /* 失败：间隔翻倍（上限 60 s）；成功：复位成 5 s */
@@ -259,9 +282,15 @@ void ao_account_result(esp_err_t err, const char *nick, uint32_t now)
     ao_backoff_update(err == ESP_OK);
     if (err == ESP_OK) {
         snprintf(s_login_name, sizeof(s_login_name), "%s", nick ? nick : "");
+        /* 头像 URL 由 online_netease_account() 先写进 NVS，这里同步到 UI 态。
+         * QQ 没有头像字段：清空，页面显示占位头像。 */
+        const char *url = ao_is_qq() ? "" : online_netease_avatar();
+        snprintf(s_avatar_url, sizeof(s_avatar_url), "%s", url ? url : "");
     } else if (err == ESP_ERR_INVALID_STATE) {
         /* 服务端明确回了"没有 profile" = cookie 真的失效了 → 回未登录态 */
-        s_login_name[0] = '\0';
+        s_login_name[0] = 0;
+        s_avatar_url[0] = 0;
+        online_netease_avatar_set(NULL);   /* 别让 ao_avatar_sync 又把旧 URL 补回来 */
         ESP_LOGW(TAG, "账号信息无效：cookie 已失效，请重新扫码");
     } else {
         /*
@@ -310,9 +339,13 @@ void ao_login_success_forget(uint32_t now)
     s_acct_pls_busy  = false;
     s_acct_pls_try_tick = now;
     s_acct_backoff_ms = ACCT_RETRY_MS;   /* 新账号：重试节奏从头算 */
-    /* 上个账号的昵称（NVS 里那份）不能留给新账号看：清掉，
+    /* 上个账号的昵称/头像（NVS 里那份）不能留给新账号看：清掉，
      * 等下面那次 /user/account 回来再填 */
-    s_login_name[0] = '\0';
+    s_login_name[0] = 0;
+    s_avatar_url[0] = 0;
+    if (!ao_is_qq()) {
+        online_netease_avatar_set(NULL);   /* 换账号：旧头像 URL 立即失效 */
+    }
     ao_nickname_clear();
 }
 
@@ -323,7 +356,8 @@ void ao_login_success_pull_account(void)
 
 void ao_logout_reset(uint32_t now)
 {
-    s_login_name[0] = '\0';
+    s_login_name[0] = 0;
+    s_avatar_url[0] = 0;
     s_acct_asked = true;              /* 退出后别再自动拉账号 */
     s_acct_nick_try_tick = now;
     /*
@@ -354,7 +388,8 @@ void ao_acct_logged_out_view(void)
     s_acct_pls_asked = false;
     s_acct_pls_busy  = false;
     s_acct_asked     = false;
-    s_login_name[0]  = '\0';
+    s_login_name[0]  = 0;
+    s_avatar_url[0]  = 0;
     s_acct_detail = false;
     s_acct_sel    = -1;
     s_acct_daily  = false;

@@ -81,12 +81,6 @@ static int32_t ease_in_cubic(int32_t t)
     return (int32_t)p;
 }
 
-/* 只改透明度（遮罩用：整屏滑动看起来会晃） */
-static void popup_opa_cb(void *var, int32_t v)
-{
-    lv_obj_set_style_opa((lv_obj_t *)var, (lv_opa_t)clamp_i32(v, 0, 255), LV_PART_MAIN);
-}
-
 /*
  * 进场：进度 0..1000
  *   位移  0~700 段：从 +SLIDE 收到 -OVER（用 ease_out_quart）
@@ -145,11 +139,20 @@ static void popup_anim(lv_obj_t *obj, int32_t from, int32_t to, uint32_t ms,
 
 void ui_popup_in(lv_obj_t *scrim, lv_obj_t *panel)
 {
-    if (scrim) {
-        /* 遮罩只淡入（整屏跟着滑会晃） */
-        popup_anim(scrim, LV_OPA_TRANSP, LV_OPA_COVER, POPUP_IN_MS, popup_opa_cb);
-    }
+    (void)scrim;
+    /*
+     * 遮罩**不做整屏淡入**（2026-12 需求）：整屏逐帧重绘是弹层动画里最贵的一步，
+     * 而弹层背景已经不再压暗（见 ui_ba.cc 的 scrim），淡入也看不出来。
+     * 只给卡片做进场。
+     */
     popup_anim(panel, 0, BA_ANIM_RANGE, POPUP_IN_MS, popup_in_cb);
+}
+
+/* 只当计时器用的空实现（见 ui_popup_out 的说明） */
+static void popup_timer_cb(void *var, int32_t v)
+{
+    (void)var;
+    (void)v;
 }
 
 /* 淡出结束 → 删掉整块浮层（动画回调里删，所以用 async 版本） */
@@ -167,20 +170,20 @@ void ui_popup_out(lv_obj_t *scrim, lv_obj_t *panel)
     if (!victim) {
         return;
     }
-    if (scrim) {
-        popup_anim(scrim, LV_OPA_COVER, LV_OPA_TRANSP, POPUP_OUT_MS, popup_opa_cb);
-    }
     if (panel) {
         popup_anim(panel, 0, BA_ANIM_RANGE, POPUP_OUT_MS, popup_out_cb);
     }
 
-    /* 用 victim 上的那条动画作为"收尾"：它跑完就删（透明度那条也差不多同时结束） */
+    /*
+     * 收尾只做计时：**不要**用「改 opacity 的动画」当 executor —— 遮罩不再淡出后，
+     * 它会在第一帧把整块浮层（含卡片）的 opacity 直接置 0，卡片瞬间消失。
+     */
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, victim);
-    lv_anim_set_values(&a, 0, 0);                  /* 不驱动任何属性，只当计时器 */
+    lv_anim_set_values(&a, 0, 0);
     lv_anim_set_duration(&a, POPUP_OUT_MS);
-    lv_anim_set_exec_cb(&a, popup_opa_cb);
+    lv_anim_set_exec_cb(&a, popup_timer_cb);
     lv_anim_set_ready_cb(&a, popup_out_done_cb);
     lv_anim_start(&a);
 }
@@ -575,6 +578,70 @@ static void ui_theme_init(void)
     lv_display_set_theme(disp, th);
 }
 
+/* ------------------------------------------------------------------ 刷新率策略 */
+
+/*
+ * 2026-12：帧率上限统一 50 fps（20 ms/帧），不再区分"动画 30 fps / 空闲 47.6 fps"。
+ *
+ * 原来动画期间把刷新周期放到 33 ms，是为了给全屏滑屏动画让出 PSRAM 带宽；
+ * 现在页面切换已经没有过渡动画（见 ui_router.cc），剩下的动画都是局部小面积
+ * 刷新（按钮按压 / 浮层 / 音量条填充），30 fps 档只会让反馈显得更慢，因此去掉。
+ *
+ * 1000 / 20 = 50 fps，面板扫描 ≈56 Hz，仍留余量给 Wi-Fi / 蓝牙 / 音频。
+ * 只改 LVGL 显示刷新定时器的周期，不改 lv_anim 的时长与缓动。
+ */
+#define UI_REFR_PERIOD_MS   20   /* 1000 / 20 = 50 fps 上限 */
+#define UI_FPS_SAMPLE_MS    100  /* FPS 统计采样周期 */
+
+static lv_timer_t *s_frame_timer;
+static uint32_t    s_frame_fps;                      /* 适配器统计快照 */
+static uint32_t    s_frame_period_ms = UI_REFR_PERIOD_MS;
+
+static void frame_stats_tick(lv_timer_t *t)
+{
+    (void)t;
+#if CONFIG_ESP_LVGL_ADAPTER_ENABLE_FPS_STATS
+    lv_display_t *disp = lv_display_get_default();
+    uint32_t fps = 0;
+    if (disp && esp_lv_adapter_get_fps(disp, &fps) == ESP_OK) {
+        s_frame_fps = fps;
+    }
+#endif
+}
+
+static void frame_policy_init(void)
+{
+    if (s_frame_timer) {
+        return;
+    }
+
+    lv_display_t *disp = lv_display_get_default();
+    if (disp) {
+        lv_timer_t *refr = lv_display_get_refr_timer(disp);
+        if (refr) {
+            /* 开机就按 50 fps 出帧，不等第一个采样周期 */
+            s_frame_period_ms = UI_REFR_PERIOD_MS;
+            lv_timer_set_period(refr, UI_REFR_PERIOD_MS);
+        }
+    }
+
+    s_frame_timer = lv_timer_create(frame_stats_tick, UI_FPS_SAMPLE_MS, NULL);
+}
+
+esp_err_t ui_frame_rate_get(uint32_t *fps, uint32_t *period_ms)
+{
+    if (!s_frame_timer) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (fps) {
+        *fps = s_frame_fps;
+    }
+    if (period_ms) {
+        *period_ms = s_frame_period_ms;
+    }
+    return ESP_OK;
+}
+
 /* ------------------------------------------------------------------ 初始化 */
 
 esp_err_t ui_core_init(void)
@@ -585,6 +652,7 @@ esp_err_t ui_core_init(void)
     ui_font_init();
 
     ui_theme_init();
+    frame_policy_init();
 
     lv_obj_t *top = lv_layer_top();
     lv_obj_remove_flag(top, LV_OBJ_FLAG_CLICKABLE);

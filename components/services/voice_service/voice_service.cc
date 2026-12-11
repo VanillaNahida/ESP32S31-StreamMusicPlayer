@@ -42,6 +42,7 @@
 #include <string.h>
 #include <math.h>               /* powf()：软件增益兜底 */
 
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -129,7 +130,7 @@ static bool s_paused;
 static bool s_resume_needed;
 
 /* 收 JSON 用的缓冲（组件会拷进自己的队列，所以复用一份就够） */
-static char s_json[VOICE_WS_BUF];
+static EXT_RAM_BSS_ATTR char s_json[VOICE_WS_BUF];
 
 /* ------------------------------------------------------------------ 麦克风 */
 

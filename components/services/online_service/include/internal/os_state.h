@@ -59,6 +59,8 @@ extern "C" {
 #define NVS_KEY_SH_FMT     "sh%d"      /* sh0..sh9 */
 /* 已登录账号昵称（重启后立刻能显示，不用等网络往返） */
 #define NVS_KEY_NICK       "nick"
+/* 已登录账号头像 URL（profile.avatarUrl；重启后立刻能显示） */
+#define NVS_KEY_AVATAR     "avatar"
 /* 已登录账号 uid（/likelist 必填；同上，省掉开机那次 /user/account 往返） */
 #define NVS_KEY_UID        "uid"
 

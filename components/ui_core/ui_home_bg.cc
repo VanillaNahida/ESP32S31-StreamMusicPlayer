@@ -26,6 +26,7 @@
 
 #include <stdlib.h>
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
@@ -107,7 +108,7 @@ static void home_bg_task(void *arg)
     if (err != ESP_OK || !px || w <= 0 || h <= 0) {
         ESP_LOGW(TAG, "background.jpg decode failed: %s —— 首页用纯色背景",
                  esp_err_to_name(err));
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
         return;
     }
 
@@ -122,7 +123,7 @@ static void home_bg_task(void *arg)
         ESP_LOGW(TAG, "background dsc alloc failed —— 首页用纯色背景");
         media_meta_cover_free(px);
         s_px = NULL;
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
         return;
     }
     s_dsc->header.magic  = LV_IMAGE_HEADER_MAGIC;
@@ -144,7 +145,7 @@ static void home_bg_task(void *arg)
     } else {
         ESP_LOGW(TAG, "LVGL lock timeout —— 背景图等首页重建时再贴");
     }
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 void ui_home_bg_start(void)
@@ -154,8 +155,8 @@ void ui_home_bg_start(void)
     }
     s_started = true;
     /* 优先级 2：比启动图解码（3）低一点 —— 用户先看到的是启动图 */
-    if (xTaskCreatePinnedToCore(home_bg_task, "home_bg", HOME_BG_TASK_STACK, NULL, 2,
-                                NULL, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCoreWithCaps(home_bg_task, "home_bg", HOME_BG_TASK_STACK, NULL, 2,
+                                        NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGW(TAG, "home_bg task create failed —— 首页用纯色背景");
     }
 }

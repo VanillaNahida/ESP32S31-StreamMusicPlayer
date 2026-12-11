@@ -37,6 +37,7 @@
 #include "esp_timer.h"
 #include "mbedtls/base64.h"
 #include "nvs.h"
+#include "esp_attr.h"
 #include "nvs_flash.h"
 
 #include "internal/os_api.h"
@@ -56,6 +57,9 @@ static bool s_net_logged_in;
  * online_netease_nickname()：重启后不等网络往返就能显示"已登录：XX"。 */
 static char s_net_nick[64];
 static bool s_net_nick_loaded;
+/* 已登录账号头像 URL（NVS 持久化；空串 = 未知）。见 NVS_KEY_AVATAR。 */
+static char s_net_avatar[ONLINE_URL_MAX];
+static bool s_net_avatar_loaded;
 
 /* ------------------------------------------------- 内置 cookie（免扫码登录）
  *
@@ -145,7 +149,7 @@ bool os_cookie_builtin_load(void)
     if (!raw || !raw[0]) {
         return false;
     }
-    static char music_u[1024];             /* 别放栈上：MUSIC_U 实测 ~700 字符 */
+    static EXT_RAM_BSS_ATTR char music_u[1024];  /* 别放栈上；纯字符串，放 PSRAM BSS */
     if (os_cookie_pick(raw, "MUSIC_U", music_u, sizeof(music_u)) == 0) {
         ESP_LOGW(TAG, "内置 cookie 里没有 MUSIC_U：不启用（视为未登录）");
         return false;
@@ -243,7 +247,7 @@ void os_cookie_compact(const char *raw, char *out, size_t cap)
      *   Guru Meditation (Stack protection fault)，崩在 snprintf 里。
      * 调用方只有工作线程（单线程），static 安全。
      */
-    static char pairs[12][1024];      /* 去重用的暂存（白名单最多 9 个名字） */
+    static EXT_RAM_BSS_ATTR char pairs[12][1024];  /* 纯暂存，放 PSRAM BSS（省 12 KB 内部 RAM） */
     size_t n_pairs = 0;
 
     const char *p = raw;
@@ -332,7 +336,7 @@ void os_cookie_save(const char *cookie)
     if (!cookie || !cookie[0]) {
         return;
     }
-    static char compact[NET_COOKIE_SEND];   /* 同上：别放在只有 4 KB 的工作线程栈上 */
+    static EXT_RAM_BSS_ATTR char compact[NET_COOKIE_SEND];  /* 同上：不放栈，也不占内部 BSS */
     os_cookie_compact(cookie, compact, sizeof(compact));
     snprintf(s_net_cookie, sizeof(s_net_cookie), "%s", compact);
     s_net_logged_in = true;
@@ -436,6 +440,68 @@ esp_err_t online_netease_nickname_set(const char *name)
     return err;
 }
 
+/* ---------------------------------------------------------------- 头像 URL（NVS） */
+
+void os_avatar_load(void)
+{
+    if (s_net_avatar_loaded) {
+        return;
+    }
+    s_net_avatar_loaded = true;
+    s_net_avatar[0] = 0;
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) {
+        return;
+    }
+    size_t len = sizeof(s_net_avatar);
+    if (nvs_get_str(h, NVS_KEY_AVATAR, s_net_avatar, &len) != ESP_OK) {
+        s_net_avatar[0] = 0;
+    }
+    nvs_close(h);
+}
+
+const char *online_netease_avatar(void)
+{
+    os_avatar_load();
+    return s_net_avatar;
+}
+
+esp_err_t online_netease_avatar_set(const char *url)
+{
+    if (!url) {
+        url = "";
+    }
+    if (url == s_net_avatar) {
+        return ESP_OK;                     /* 传进来的就是自己：没必要重写 */
+    }
+    if (s_net_avatar_loaded && strcmp(s_net_avatar, url) == 0) {
+        return ESP_OK;                     /* 没变：别擦写 flash */
+    }
+    snprintf(s_net_avatar, sizeof(s_net_avatar), "%s", url);
+    s_net_avatar_loaded = true;
+
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    esp_err_t err;
+    if (s_net_avatar[0]) {
+        err = nvs_set_str(h, NVS_KEY_AVATAR, s_net_avatar);
+    } else {
+        err = nvs_erase_key(h, NVS_KEY_AVATAR);
+        if (err == ESP_ERR_NVS_NOT_FOUND) {
+            err = ESP_OK;                  /* 本来就没有：也算成功 */
+        }
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    nvs_close(h);
+    ESP_LOGI(TAG, "netease avatar %s: %s", s_net_avatar[0] ? "saved" : "cleared",
+             s_net_avatar[0] ? s_net_avatar : "-");
+    return err;
+}
+
 const char *online_netease_cookie(void)
 {
     os_cookie_load();
@@ -449,6 +515,7 @@ esp_err_t online_netease_logout(void)
     s_net_cookie_loaded = true;
     remove(NET_COOKIE_FILE);
     online_netease_nickname_set(NULL);  /* 昵称跟着一起清，别让下个账号看到上个的 */
+    online_netease_avatar_set(NULL);    /* 头像同理 */
     online_netease_uid_set(NULL);       /* uid 同理：留着会让 /likelist 查错人 */
     online_cache_clear();              /* 顺手清 PSRAM 缓存，账号歌单下次重新拉 */
     ESP_LOGI(TAG, "netease logged out");

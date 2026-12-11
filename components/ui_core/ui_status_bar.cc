@@ -186,8 +186,15 @@ static void apply_wifi(void)
         icon_set(s_wifi, NULL, UI_COLOR_FG);
         return;
     }
-    /* 已连接 = 拿到 IP（WIFI_ST_CONNECTED 与 has_ip 通常同时成立，兜一层保险） */
-    const bool connected = (wifi_service_state() == WIFI_ST_CONNECTED) ||
+    /*
+     * 已连接 = 关联成功 **且** 拿到 IP。
+     *
+     * 2026-12：这里原来用 ||，于是只要 "状态还是 CONNECTED" 或 "s_ip 还留着"
+     * 任意一条成立就画已连接 —— 扫描/断开事件的处理间隙里状态与 IP 会短暂
+     * 不一致，状态栏就会出现"实际断了却还显示已连接"。改成 && 后，两者必须
+     * 同时成立，宁可晚半秒显示，也不说谎。
+     */
+    const bool connected = (wifi_service_state() == WIFI_ST_CONNECTED) &&
                            wifi_service_has_ip();
     if (!connected) {
         s_wifi_level = -1;

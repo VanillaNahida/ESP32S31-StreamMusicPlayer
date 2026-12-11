@@ -7,10 +7,11 @@ idf_component_register(
         "src/ao_provider.cc"     # 音源选择（网易云 / QQ 音乐）+ 两家的文案
         "src/ao_model.cc"        # ★纯逻辑：歌单队列所有权/分页/懒加载/详情 Key（不依赖 LVGL）
         "src/ao_account.cc"      # ★纯逻辑：网易云账号与登录状态机/退避节流（不依赖 LVGL）
-        "src/ao_pages.cc"        # 通用 LVGL 层：页面骨架（tab/宿主/滑动切页）+ 控件工厂
+        "src/ao_pages.cc"        # 通用 LVGL 层：页面骨架（tab/宿主/立即切页）+ 控件工厂
         "src/ao_style.cc"        # 设计系统：渐变背景/光晕/页签/扁平行/歌曲行/胶囊
         "src/ao_view.cc"         # 歌单页的两种版式（列表 / 左侧封面卡片 + 右侧曲目清单）
         "src/ao_pl_cover.cc"     # 歌单详情左卡片的封面（异步抓取 + PSRAM 缓存 + 闲置释放）
+        "src/ao_avatar.cc"       # 账号页头像（按 avatarUrl 异步抓取/解码 + 单槽缓存）
         "src/ao_page_acct.cc"    # 第 0 页 我的歌单（每日推荐 / 账号歌单懒加载）
         "src/ao_page_pl.cc"      # 第 1 页 我添加的歌单（列表 + 详情 + 长按菜单）
         "src/ao_page_srch.cc"    # 第 2 页 搜索（历史 / 结果分页 / 输入法交互）

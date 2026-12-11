@@ -151,7 +151,7 @@ static void acct_play_all_clicked(lv_event_t *e)
 static void acct_goto_login(lv_event_t *e)
 {
     (void)e;
-    ao_page_show(3, true);
+    ao_page_show(3);
 }
 
 /* 一次性推荐列表（每日推荐 / QQ 每日30首 / 私人雷达）：kind 见 ao_account.h 的 AO_FEED_* */

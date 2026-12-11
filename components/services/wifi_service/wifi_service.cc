@@ -84,6 +84,20 @@ static esp_timer_handle_t   s_retry_timer;
 static volatile bool        s_retry_pending; /* 重试定时器已装载（未触发） */
 static esp_timer_handle_t   s_rssi_timer;    /* 已连接时定时刷新 RSSI（见 wifi_rssi_cb） */
 static int                  s_rssi_fail;     /* 连续读失败次数（只在连着的状态下计数） */
+/*
+ * 本方主动断开（esp_wifi_disconnect）的计数。
+ *
+ * ASSOC_LEAVE（reason 8）只应该由"我们自己发起"的那次断开消费。以前是无条件
+ * 忽略它，于是任何一次 reason 8 都会让 s_state 停在 CONNECTED、状态栏继续显示
+ * "已连接"。现在发起断开前 ++，事件里 > 0 才消费；不是我们发起的一律按真实
+ * 掉线处理。
+ */
+static volatile uint8_t     s_local_leave;
+/* 扫描开始时是否已连接：扫完若链路掉了，立刻重连（见 wifi_evt_task） */
+static volatile bool        s_scan_keep_link;
+
+/* 前向声明：扫描收尾时要用它做"掉线立刻重连"（定义在文件后半） */
+static esp_err_t wifi_connect_raw(const char *ssid, const char *pass, bool save);
 
 static wifi_ap_t            s_ap[WIFI_AP_MAX];
 static volatile size_t      s_ap_count;
@@ -271,6 +285,21 @@ static void wifi_evt_task(void *arg)
         s_scanning = false;
         if (s_state == WIFI_ST_SCANNING) {
             s_state = WIFI_ST_IDLE;
+        }
+        /*
+         * 扫描开始时是连着的、扫完却掉了：立刻用保存的密码重连，不等 4 秒重试。
+         * 正常情况扫描不会断开链路（scan_start 也不再把状态改成 SCANNING），
+         * 这里只兜"驱动在扫描期间真的把 STA 踢了"这种边界。
+         */
+        if (s_scan_keep_link) {
+            s_scan_keep_link = false;
+            if (s_state == WIFI_ST_IDLE && s_conn_ssid[0]) {
+                const wifi_cred_t *c = store_find(s_conn_ssid);
+                if (c) {
+                    ESP_LOGW(TAG, "link lost during scan, reconnect '%s'", c->ssid);
+                    wifi_connect_raw(c->ssid, c->pass, false);
+                }
+            }
         }
         ESP_LOGI(TAG, "scan done: %u AP", (unsigned)s_ap_count);
     }
@@ -469,6 +498,7 @@ static void on_wifi_evt(void *arg, esp_event_base_t base, int32_t id, void *data
         break;
     case WIFI_EVENT_STA_CONNECTED:
         s_state = WIFI_ST_CONNECTED;
+        s_local_leave = 0;      /* 重新连上：之前没被消费的"主动断开"计数作废 */
         /*
          * 连上了：把轮询游标**指回它自己** —— 下次要是掉线，先重连原来这个
          * （它刚刚还能用），再往后轮询别的已保存网络。
@@ -497,7 +527,8 @@ static void on_wifi_evt(void *arg, esp_event_base_t base, int32_t id, void *data
          *   "connect 'X' failed (密码错/找不到？)" —— 正常的认证/握手失败
          *   至少要几十到几百毫秒，不可能 6 ms。
          */
-        if (reason == WIFI_REASON_ASSOC_LEAVE) {
+        if (reason == WIFI_REASON_ASSOC_LEAVE && s_local_leave > 0) {
+            s_local_leave = (uint8_t)(s_local_leave - 1);   /* C++26 不允许 volatile++/-- */
             ESP_LOGI(TAG, "left '%s' on request, reason %d (%s)",
                      s_conn_ssid, reason, wifi_reason_str(reason));
             break;
@@ -759,6 +790,7 @@ esp_err_t wifi_service_deinit(void)
     }
     s_ready = false;
     s_scanning = false;
+    s_scan_keep_link = false;
     s_ip[0] = '\0';
     s_rssi = 0;
     s_ap_count = 0;
@@ -926,7 +958,16 @@ esp_err_t wifi_service_scan_start(void)
         return ret;
     }
     s_scanning = true;
-    s_state = WIFI_ST_SCANNING;
+    /*
+     * ★ 已连接时**不要**把状态改成 SCANNING（这是"扫描把 WiFi 扫断了"的根因）：
+     *   状态一改，设置页就显示"扫描中… → 未连接"，看起来像链路断了；而扫描
+     *   其实不会断开 STA，扫完 s_ip 还在，状态栏又显示"已连接"，前后矛盾。
+     *   现在只有空闲/失败态才借用 SCANNING 这个状态做"扫描中"提示。
+     */
+    s_scan_keep_link = (s_state == WIFI_ST_CONNECTED);
+    if (s_state == WIFI_ST_IDLE || s_state == WIFI_ST_FAILED) {
+        s_state = WIFI_ST_SCANNING;
+    }
     return ESP_OK;
 }
 
@@ -993,6 +1034,7 @@ static esp_err_t wifi_connect_raw(const char *ssid, const char *pass, bool save)
      * 于是连接永远活不过几毫秒。空闲时直接 connect 即可。
      */
     if (prev == WIFI_ST_CONNECTED || prev == WIFI_ST_CONNECTING) {
+        s_local_leave = (uint8_t)(s_local_leave + 1);   /* 这次 ASSOC_LEAVE 是我们自己要的 */
         esp_wifi_disconnect();
     }
 
@@ -1042,6 +1084,8 @@ esp_err_t wifi_service_disconnect(void)
     s_state = WIFI_ST_IDLE;
     s_ip[0] = '\0';
     s_rssi  = 0;
+    s_scan_keep_link = false;       /* 用户主动断开：扫描收尾时别再"顺手重连" */
+    s_local_leave = (uint8_t)(s_local_leave + 1);
     return esp_wifi_disconnect();
 }
 

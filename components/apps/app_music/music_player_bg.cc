@@ -18,6 +18,7 @@
 
 #include <stdlib.h>
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
@@ -105,7 +106,7 @@ static void player_bg_task(void *arg)
     if (err != ESP_OK || !px || w <= 0 || h <= 0) {
         ESP_LOGW(TAG, "player_background.jpg decode failed: %s -- 页面用纯色背景",
                  esp_err_to_name(err));
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
         return;
     }
     /* 一次性压暗：之后每帧只做普通 RGB565 贴图，不再走 LVGL 的 recolor_only()。 */
@@ -117,7 +118,7 @@ static void player_bg_task(void *arg)
         ESP_LOGW(TAG, "player background dsc alloc failed");
         media_meta_cover_free(px);
         s_px = NULL;
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
         return;
     }
     s_dsc->header.magic  = LV_IMAGE_HEADER_MAGIC;
@@ -136,7 +137,7 @@ static void player_bg_task(void *arg)
     } else {
         ESP_LOGW(TAG, "player background: LVGL lock timeout（下次进页面再贴）");
     }
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 void music_player_bg_start(void)
@@ -146,8 +147,8 @@ void music_player_bg_start(void)
     }
     s_started = true;
     /* 优先级 2：与首页壁纸同档，低于启动图解码；开机后台解，进页面就有 */
-    if (xTaskCreatePinnedToCore(player_bg_task, "player_bg", PLAYER_BG_STACK, NULL, 2,
-                                NULL, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCoreWithCaps(player_bg_task, "player_bg", PLAYER_BG_STACK, NULL, 2,
+                                        NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGW(TAG, "player_bg task create failed -- 页面用纯色背景");
     }
 }

@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_log.h"
 
 #include "internal/os_http_client.h"
@@ -35,7 +36,7 @@ esp_err_t os_net_api_get_ex(const char *path, bool with_cookie, char **out_json)
     *out_json = NULL;
 
     /* static 而不是栈上：base(≤96) + path(≤200) 再加上别处拼的参数，工作线程栈不大 */
-    static char url[NET_URL_MAX];
+    static EXT_RAM_BSS_ATTR char url[NET_URL_MAX];
     const int n = snprintf(url, sizeof(url), "%s%s", online_netease_api_base(), path);
     if (n <= 0 || n >= (int)sizeof(url)) {
         return ESP_ERR_INVALID_SIZE;

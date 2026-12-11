@@ -1,7 +1,7 @@
 # AGENTS.md —— ESP32-S31-Korvo-1 流媒体音乐播放器
 
 ESP32-S31 单芯片触摸音乐播放器：4.3" 800×480 屏 + LVGL 9，支持本地 SD 曲库、
-在线音乐（网易云 + QQ 音乐）、蓝牙音频、USB 声卡、图库、设置、拼音搜索与语音输入。
+在线音乐（网易云 + QQ 音乐）、蓝牙音频、USB 声卡、图库、相机（640×480 预览 / JPG 拍照）、设置、拼音搜索与语音输入。
 
 ## 1. 技术栈与版本
 
@@ -29,12 +29,14 @@ components/
     app_online/          在线音乐：歌单 / 搜索 / 账号（网易云与 QQ 音乐共用一套页面）
     app_settings/        设置：网络、蓝牙、输出、显示、麦克风、存储、关于
     app_gallery/         图库
+    app_camera/          相机：DVP 640×480 预览 + JPG 拍照到 /sdcard/camera
     app_momotalk/        MomoTalk
   services/
     audio_service/       播放门面 + 解码会话 + 输出级 + HTTP 传输 + seek
     online_service/      在线接口（网易云 + QQ 音乐）、凭证、缓存、歌单
     media_meta/          ID3 / LRC / 封面 / 图片解码
     storage_service/     本地曲库扫描、SD 卡热插拔
+    camera_service/      DVP 采集（OV3660/SC101IOT）、YUV→RGB565 预览、JPEG 编码落盘
     wifi_service/        Wi-Fi 连接与设置
     bt_service/          A2DP Source、AVRCP、设备名缓存
     usb_audio_service/   USB 声卡（UAC 1.0）输出
@@ -106,7 +108,25 @@ tools/                   idf.ps1、字体/图标生成、代码检查
   `ui_font.c` 加载器（否则 app 槽会被 2.73 MB 字形挤爆）。
 - 本板无电池、无背光控制：状态栏不要画电池，息屏只停 LVGL 刷新。
 
-## 7. 详细文档
+## 7. 内存与 PSRAM 纪律（2026-12）
+
+- 内部 RAM 是**最稀缺**的资源（Wi-Fi + 经典蓝牙 + LVGL + 在线 TLS 之后只剩几十 KB）；
+  大块纯数据优先放 PSRAM，不要把内部 RAM 当普通内存用。
+- **纯数据大缓冲**（cookie 暂存、WebSocket JSON、MomoTalk 消息表等）用
+  `EXT_RAM_BSS_ATTR` 放 PSRAM BSS；**会被 NVS / esp_flash_* 在关 cache 时写入的
+  缓冲不要标**。
+- **工作任务栈**：只碰 V4L2 / JPEG / SD / 图片解码、不调 NVS/flash 的任务，用
+  `xTaskCreatePinnedToCoreWithCaps(..., MALLOC_CAP_SPIRAM)`，并且**必须**用
+  `vTaskDeleteWithCaps()` 删除（自删传 NULL），否则外部栈不会释放。
+  NVS/flash 任务（play_state、online_service、设置写 NVS）**栈必须留内部**。
+- `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y` 会按 IDF 行为把
+  lwIP / net80211 / pp / wpa_supplicant / Bluedroid 的 .bss 也搬进 PSRAM；
+  改这一项后必须回归 Wi-Fi 连接/扫描、BT A2DP 连续播放和 NVS 写入。
+- 内部 DMA 预留池 `CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL` 同时服务 AES/TLS DMA
+  和 FreeRTOS 任务栈；短任务栈太多会把池切碎，TLS 会报
+  `esp-aes: Failed to allocate memory`。优先把可外置的任务栈搬走，而不是无限加池。
+
+## 8. 详细文档
 
 - 音频架构与线程纪律：[docs/audio-stack.md](docs/audio-stack.md)
 - LVGL 布局踩坑：[docs/lvgl-pitfalls.md](docs/lvgl-pitfalls.md)

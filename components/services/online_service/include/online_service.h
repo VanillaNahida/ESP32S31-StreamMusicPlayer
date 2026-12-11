@@ -281,6 +281,24 @@ esp_err_t online_netease_cookie_reload(void);
 const char *online_netease_nickname(void);
 /* 记下昵称（传 NULL/空串 = 清掉）；online_netease_account() 成功时会自动调它 */
 esp_err_t online_netease_nickname_set(const char *name);
+
+/*
+ * 已登录账号的头像 URL（NVS 持久化，重启后立刻可用；空串 = 未知/未登录）。
+ * 来源：/user/account 的 profile.avatarUrl（形如
+ *   https://p4.music.126.net/2GCT…/109951174066969672.jpg）。
+ * 与昵称一样落 NVS：头像地址只能靠这次网络往返拿到，重启后不能等。
+ */
+const char *online_netease_avatar(void);
+/* 记下头像 URL（传 NULL/空串 = 清掉）；online_netease_account() 成功时自动调 */
+esp_err_t online_netease_avatar_set(const char *url);
+
+/*
+ * 下载头像图片字节（JPEG/PNG 原样，PSRAM 优先；*out 调用方 free）。
+ * 头像 CDN 是公开地址，不带账号 cookie；URL 没有查询串时自动加
+ * "?param=168y168" 让服务端先缩图（显示 84px，取 2x 抗锯齿）。
+ */
+esp_err_t online_netease_avatar_data(const char *url, uint8_t **out, size_t *out_len);
+
 /* 退出登录：清内存 + 删 SD 上的 cookie 文件 */
 esp_err_t online_netease_logout(void);
 
@@ -294,6 +312,7 @@ esp_err_t online_netease_logout(void);
 typedef struct {
     char uid[24];
     char nickname[64];
+    char avatar_url[ONLINE_URL_MAX];   /* profile.avatarUrl；没有就是空串 */
 } online_account_t;
 
 /* 账号信息（GET /user/account） */
