@@ -1,8 +1,8 @@
 # 字体分区（fonts）与 mmap 加载
 
-> 2026-11 起，UI 的五个预渲染位图字体不再编进 app，改为放在独立的
-> `fonts` 分区（`partitions.csv`），运行时用 `esp_partition_mmap()`
-> 直接映射使用。本文说明为什么这么做、镜像长什么样、怎么改字体。
+> UI 和拼音输入法共用 `fonts` 分区的五段位图字体，运行时用
+> `esp_partition_mmap()` 直接映射。**从旧版升级时，请用完整的
+> `flash` 同时更新 app 和 fonts.bin**，两者的字形描述符布局要一致。
 
 ## 1. 为什么把字体搬出 app
 
@@ -10,21 +10,27 @@
 
 | 字体 | 字符集 | 字号/bpp | 位图 | 段大小 |
 | --- | --- | --- | ---: | ---: |
-| `sc16` | GB2312 + ASCII + LVGL 图标 | 16 px / 4 bpp | 901,026 B | 1,036,530 B |
-| `sc22` | GB2312 第一级 + 符号 + ASCII | 22 px / 4 bpp | 963,848 B | 1,044,632 B |
-| `jp1` | JIS 第 1 水準 + 日文记号 | 16 px / 4 bpp | 3,331 B | 4,243 B |
-| `jp2` | JIS 第 2 水準 | 16 px / 2 bpp | 436 B | 628 B |
-| `dict16` | 词典生僻字 + `extra_chars.txt` | 16 px / 2 bpp | 606,309 B | 779,925 B |
-| **合计** | | | 2,474,950 B | **2,866,325 B** |
+| `sc16` | GB2312 + ASCII + LVGL 图标 | 16 px / 4 bpp | 901,026 B | 975,690 B |
+| `sc22` | GB2312 第一级 + 符号 + ASCII | 22 px / 4 bpp | 963,848 B | 1,008,352 B |
+| `jp1` | JIS 第 1 水準 + 日文记号 | 16 px / 4 bpp | 3,331 B | 3,859 B |
+| `jp2` | JIS 第 2 水準 + IME 扩展字和符号 | 16 px / 2 bpp | 23,797 B | 27,713 B |
+| `dict16` | 词典生僻字 + `extra_chars.txt` | 16 px / 2 bpp | 606,309 B | 702,189 B |
+| **合计（含镜像头、目录与对齐）** | | | 2,498,311 B | **2,718,157 B** |
 
-以前它们以 `const uint8_t glyph_bitmap[]` 的形式编进 app，app 槽 12.31 MB
-被挤到只剩几十 KB。搬到 `fonts` 分区后：
+### 拼音输入法如何复用字体
 
-- **app 不再含字形数据**：固件从 ~12.83 MB 降到 **9.31 MB**（9,759,488 B），
-  app 槽 9.56 MB 仍留 ~261 KB（2.7%）；
-- **不复制到 RAM**：`glyph_bitmap` / `glyph_dsc` 指针直接指向 flash
-  映射区，只额外 malloc 约 3.5 KB 的 cmap 表；
-- **换字体只重烧 fonts 分区**，app 不用重编。
+`main.cc` 在 `ui_core_init()` 之后、首次创建键盘之前调用
+`lv_pinyin_ime_set_fonts(UI_FONT_TEXT, UI_FONT_TEXT)`。候选栏和键帽都沿用
+16 px 正文。IME 收到指针后跳过默认加载，键盘和 UI 共享同一条 fallback 链。
+
+仅传入指针仍会让组件的备用加载器引用内嵌的 16/20 px 数组。构建时选
+`CONFIG_LV_PINYIN_IME_FONT_SRC_PARTITION=y`，让组件从源文件列表中排除这两份字体。
+组件的分区加载器要求 `CONFIG_LV_USE_FS_MEMFS=y` 和有效盘符
+（`CONFIG_LV_FS_MEMFS_LETTER=77`，即 M）。保留其默认分区名 `font`，
+无需创建该分区。项目的 `fonts` 使用 UIFP 格式，仅由 `ui_font.c` 加载。
+
+本次合并保留了原有 16 px 字形，另补 372 个扩展词库用字和 7 个符号。
+比对两套 IME 字体的 17,639 个码位，均可在正文链中找到。
 
 > 为什么不用 LVGL 自带的 `lv_binfont_create_from_buffer()`？
 > 那个加载器会把整个 .bin **解析并复制到堆**（`glyph_bitmap`、`glyph_dsc`、
@@ -49,9 +55,8 @@ mainapp    0x670000  0x990000   app（9.56 MB）
   没有文件系统，不需要挂载；
 - app 起点 `0x670000` 是 64 KB 对齐；`0x3B0000 + 0x2C0000 = 0x670000`，
   `0x670000 + 0x990000 = 0x1000000`，无空洞；
-- fonts 镜像 2,866,325 B，分区 2,883,584 B，余 **17,259 B**（只够再加
-  ~200 个 2bpp 生僻字，扩字符集前先算账）；
-- app 镜像 9,759,488 B，分区 10,027,008 B，余 **267,520 B**（2.7%）。
+- fonts 镜像 2,718,157 B，分区 2,883,584 B，余 **165,427 B**。
+- 合并时 app 从 10,021,152 B 降至 6,612,288 B，分区 10,027,008 B，余 **3,414,720 B**（34%）。
 
 改 `partitions.csv` 后必须 `idf.py fullclean` 重编并重烧分区表。
 
@@ -75,10 +80,15 @@ fonts 分区（0x3B0000）
    ▼
 ui_font.c 接 lv_font_fmt_txt_dsc_t / lv_font_fmt_txt_cmap_t
    ▼
-lv_font_text / lv_font_title22（fallback 链）
+ui_font_text / ui_font_title22（fallback 链）
 ```
 
-**生成**（改了字符集/字号/bpp 时）：
+**生成**（改了字符集/字号/bpp 时）
+
+日常构建使用已提交的五个字体源文件。重新切子集时，先在输入法仓库按实际
+词库生成 `generated/charset_full.txt`。使用扩展词库时要让组件的
+`tools/gen_charset.py` 读取对应的合并词表和有效字符表。也可以给下方
+`gen_subset.py` 传入 `--ime-charset <路径>` 指定每行一个字符的 UTF-8 字表。
 
 ```powershell
 tools\font\venv\Scripts\python.exe tools\font\gen_subset.py
@@ -161,7 +171,7 @@ python tools\font\pack_fonts.py --verify
 5. 串 fallback 链：
 
    ```
-   sc16(常用中文,4bpp) → jp1(常用日文,4bpp) → jp2(生僻日文,2bpp)
+   sc16(常用中文,4bpp) → jp1(常用日文,4bpp) → jp2(日文及 IME 补充,2bpp)
        → dict16(生僻字+补充表,2bpp)
 
    sc22(22px 标题) → sc16 链
@@ -176,26 +186,28 @@ python tools\font\pack_fonts.py --verify
 
 `lv_font_fmt_txt_glyph_dsc_t` 有两种布局：
 
-- `LARGE=y`（本工程）：16 B，`bitmap_index`/`adv_w` 32 位，box/ofs 16 位；
-- `LARGE=n`：8 B，20 位 `bitmap_index` + 12 位 `adv_w` + 8 位 box/ofs。
+- `LARGE=y` 使用 16 B，`bitmap_index`/`adv_w` 32 位，box/ofs 16 位。
+- 本工程使用 `LARGE=n`，每项 8 B，含 20 位 `bitmap_index`、12 位 `adv_w` 和 8 位 box/ofs。
 
-字体 `sc16` / `sc22` 的位图都超过 1 MB（20 位上限），所以本工程用 LARGE。
-镜像头里记了 `glyph_dsc_size`，固件启动时和 `sizeof()` 比对，不一致直接
-拒绝加载 —— 避免按错误跨度读成乱码。改这个开关后必须重跑
-`pack_fonts.py`（它会读 sdkconfig 自动选布局）。
+20 位偏移按每段位图分别计算。最大的 `sc22` 位图为 963,848 B，小于 1 MiB。
+打包器逐字检查字段范围，构建时还会核对整个镜像的分区容量。当前字表按
+16 B 布局打包会超出分区 12,917 B。固件启动时校验镜像头里的 `glyph_dsc_size`，
+和 `sizeof()` 不一致会拒绝加载。
 
 ## 6. 烧录
 
-`idf.py flash` 会自动写：
+旧工程若保留了本地 `sdkconfig`，请确认启用上述 IME 分区来源和 MEMFS，
+并关闭 `CONFIG_LV_FONT_FMT_TXT_LARGE`。升级时运行 `& .\tools\idf.ps1 -p COMx flash`
+同步写入以下内容。
 
 - bootloader / 分区表 / otadata；
 - app（`mainapp`）；
 - `fonts` 分区（`build/fonts.bin`，由 `esptool_py_flash_to_partition`
   注册）。
 
-`dict` 分区**仍需单独烧**（词库 3.71 MB，见 `lvgl_pinyin_ime` 的说明）。
+`dict` 分区仍需在首次使用时单独烧写。已有词库可继续使用。
 
-手动只烧字体：
+仅在固件和镜像布局相同时单独更新字体。
 
 ```powershell
 python tools\font\pack_fonts.py --verify
@@ -214,9 +226,8 @@ esptool.py --chip esp32s31 -p COMx -b 921600 write_flash 0x3B0000 build\fonts.bi
 
 ## 8. 体积与后续
 
-- `fonts` 分区只剩 ~17 KB：再加字前先算
-  `ceil(w*h*bpp/8) + 16 B`/字（16 px 4bpp 约 128 B，2bpp 约 64 B）。
-- 22 px 字体目前 4 bpp（1.04 MB）；如果以后要腾 500 KB，可降到 2 bpp，
+- 加字时按 `ceil(w*h*bpp/8) + 8 B`/字估算，另计 cmap 和对齐开销。
+- 22 px 字体目前 4 bpp；如果以后要腾约 470 KiB，可降到 2 bpp，
   代价是标题抗锯齿变粗（16 px 主字体不要动）。
 - 未压缩明文位图是刻意选择：LVGL 的 `LV_FONT_FMT_TXT_PLAIN` 路径能把
   字形直接展开到绘制缓冲；开 `LV_USE_FONT_COMPRESSED` 会在每次渲染时解压，

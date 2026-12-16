@@ -30,6 +30,13 @@ void as_fmt_size_kb(uint32_t kb, char *out, size_t cap);
  */
 void as_fmt_bytes(uint64_t bytes, char *out, size_t cap);
 
+/*
+ * KB/s → 人看的字符串（"23.4 MB/s" / "860 KB/s"）。
+ * 「设置 → 存储 → 顺序读写测速」的结果用它；同样是整数运算、不用 %f
+ * （本工程 newlib 是 nano 配置，printf 不支持 %f）。
+ */
+void as_fmt_speed_kbps(uint32_t kbps, char *out, size_t cap);
+
 #ifdef __cplusplus
 }
 #endif

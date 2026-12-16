@@ -29,8 +29,7 @@ set(EXTRA_COMPONENT_DIRS
     "${CMAKE_CURRENT_LIST_DIR}/libs/espaudiocore"
 )
 
-# 词库放在独立的 dict 分区（见 partitions.csv），不把 1 MB 回退副本链进 app；
-# app 分区只有 4 MB，拼音字体已占约 2.4 MB。
+# 词库放在独立的 dict 分区，字体与 UI 共用 fonts 分区（见 docs/font-partition.md）。
 set(LV_PINYIN_IME_EMBED_DICT OFF CACHE BOOL
     "Skip linking the 1 MB dict_pinyin.dat fallback into the application")
 

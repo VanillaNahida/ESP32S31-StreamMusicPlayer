@@ -369,19 +369,8 @@ extern "C" void app_main(void)
         if (ret != ESP_OK) {
             ESP_LOGE(TAG, "ui_core_init failed: %s", esp_err_to_name(ret));
         }
-        /*
-         * 拼音输入法用**本工程的 UI 位图字体**，不用它自带的生成字体。
-         *
-         * 自带那两套只覆盖 tools/gen_charset.py 选的字符集（GB2312 + 十来个
-         * UI 符号），键盘上的说明文字一旦超出这个集合就是缺字方框 —— 而同样
-         * 一个字在别的页面（用 ui_font_text）显示得好好的，看起来就像"输入法
-         * 的字库坏了"。ui_font_text 是"GB2312 + 日文汉字补充"的 fallback 链，
-         * 覆盖面更宽，而且整机字体一致。
-         *
-         * 必须在任何 lv_pinyin_ime_create() 之前调用（字体是建控件时读的），
-         * 而两个用输入法的页面（在线搜索、MomoTalk）都是用户点进去才建的，
-         * 所以放在 ui_core_init 之后、启动图之前最稳妥。
-         */
+        /* 候选栏和键盘沿用 16 px 正文及其 fallback 链。必须在首次创建 IME 前
+         * 同时传入两档字体，让组件跳过自己的 font 分区加载器（格式与 UIFP 不同）。 */
         lv_pinyin_ime_set_fonts(UI_FONT_TEXT, UI_FONT_TEXT);
         boot_splash_show();          /* 浮层接替早期屏，首页已在它下面建好 */
         esp_lv_adapter_unlock();
@@ -446,11 +435,6 @@ extern "C" void app_main(void)
 
     /* 语音输入宿主层（WebSocket + 板载麦克风 + 识别期间自动暂停播放）。
      * 密钥来自 menuconfig（Component config → lvgl_pinyin_ime → Voice input）。*/
-    /* 注：拼音输入法的字体已经在上面那句 lv_pinyin_ime_set_fonts(UI_FONT_TEXT, …)
-     * 里传过了（必须在任何 lv_pinyin_ime_create() 之前 ✓）。这次不再重复调用 ✗；
-     * 缺字的根治在字库生成侧：tools/font/gen_subset.py 的 dict_charset() 会把
-     * lvgl_pinyin_ime 两个词典里的 16465 个 CJK 字（其中 9716 个 GB2312 没有）
-     * 一并收进字库 ✓。 */
     (void)voice_service_init();
 
     ESP_LOGI(TAG, "M1 bring-up done");

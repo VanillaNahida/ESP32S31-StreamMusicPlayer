@@ -90,6 +90,65 @@ sd_state_t storage_service_sd_state(void);
  */
 bool storage_service_sd_rescan(void);
 
+/* ------------------------------------------------------------------ SD 顺序读写测速
+ *
+ * 需求（2026-12，用户原话）："在设置页的 SD 卡界面添加一个测速功能来测试 SD 卡的
+ * 读写速度（顺序），可随时中断和结束后自动清理测试文件。"
+ *
+ * 为什么放在 storage_service 而不是页面里：一次要连续写 16 MB 再读回来，慢卡上是
+ * 十几秒 —— 不能占着 LVGL 任务；而且"中断 / 删除临时文件"必须由**同一个任务**保证，
+ * 页面被 pop 掉、卡被拔掉、用户点停止，三条路最后都要走到同一段收尾代码。
+ * UI 只负责轮询下面的状态结构并画数字。
+ *
+ * 行为约定：
+ *   - 只有 SD 已挂载才能开；失败返回 false，原因写进 status.note（可直接拿去 Toast）。
+ *   - 测速文件固定在挂载点下，名字以 '.' 开头（`.sd_bench.tmp`）：storage_service_browse()
+ *     跳过隐藏项，所以本地音乐/图库里不会出现这个文件。
+ *   - 正常结束 / 被中断 / 出错，**三条路都会删掉临时文件**；只有整机掉电才会留下
+ *     半截文件，下一次开始测速时会先删一遍。
+ *   - 最多只用剩余空间的 1/4（不把用户的卡写满），文件大小 1 MB ~ 16 MB。
+ *   - storage_service_bench_abort() 是非阻塞的：返回后任务在**一个 64 KB 块之内**
+ *     停下（几毫秒），收尾与删文件仍在任务里做，状态最终落到 SD_BENCH_ABORTED。
+ */
+
+/** 测速阶段（UI 按它决定按钮文字和进度条） */
+typedef enum {
+    SD_BENCH_IDLE = 0,   /* 这一页进来还没测过 */
+    SD_BENCH_WRITE,      /* 顺序写中 */
+    SD_BENCH_READ,       /* 顺序读中（读的正是刚写出来的那个文件） */
+    SD_BENCH_DONE,       /* 正常完成：write_kbps / read_kbps 有效 */
+    SD_BENCH_ABORTED,    /* 被用户中断（临时文件已删） */
+    SD_BENCH_ERROR,      /* 失败：原因见 note */
+} sd_bench_phase_t;
+
+/**
+ * 测速状态快照。
+ *
+ * 由测速任务写、UI（LVGL 任务）读；服务内部用一把小互斥锁拷贝，所以取到的
+ * 永远是一个自洽的快照（不会出现"阶段已经是读、字节数还是写的"这种撕裂）。
+ */
+typedef struct {
+    sd_bench_phase_t phase;
+    uint32_t total_bytes;    /* 本次测试文件大小 */
+    uint32_t done_bytes;     /* 当前阶段已处理字节（进度条用） */
+    uint32_t write_ms;       /* 写耗时（DONE 时有效） */
+    uint32_t read_ms;        /* 读耗时（DONE 时有效） */
+    uint32_t write_kbps;     /* 顺序写速度 KB/s（写阶段一结束就有值） */
+    uint32_t read_kbps;      /* 顺序读速度 KB/s（DONE 时有效） */
+    char     note[96];       /* 一句话说明：错误原因 / 文件大小 / "已删除临时文件" */
+} sd_bench_status_t;
+
+bool storage_service_bench_start(void);    /* 开一次测速；失败返回 false（原因在 note） */
+void storage_service_bench_abort(void);    /* 请求中断（非阻塞，随时可调） */
+bool storage_service_bench_active(void);   /* 任务是否还在跑（含收尾窗口） */
+void storage_service_bench_status(sd_bench_status_t *out);  /* 取状态快照 */
+
+/*
+ * 把状态清回 SD_BENCH_IDLE（**没有测速在跑时**才生效）。
+ * 换卡/拔插后用：上一次的读写速度是上一张卡的，不该挂在新卡下面继续显示。
+ */
+void storage_service_bench_reset(void);
+
 /* 同步扫描（调用方负责放在低优先级任务里）；返回找到的曲目数，负数为错误 */
 int storage_service_scan(storage_scan_cb_t cb, void *user);
 

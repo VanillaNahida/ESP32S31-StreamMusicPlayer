@@ -5,7 +5,7 @@ gen_subset.py —— 把 DreamHanSansSC-W17.ttf 子集化为"项目够用"的几
 为什么不能全量：DreamHanSansSC-W17.ttf 约 22 MB，整片 Flash 只有 16 MB，
 无论做成 C 数组 / 分区 / 文件系统都放不下。因此按实际字符集裁剪。
 
-产物（三个子集，对应三个 LVGL 位图字体，见 gen_lvgl_font.py）
+产物（五个子集，对应五个 LVGL 位图字体，见 gen_lvgl_font.py）
 ------------------------------------------------------------------
 1. DreamHanSansSC-W17-subset.ttf   中文/UI 主字体（4 bpp）
    * GB2312 全集（6763 汉字 + 全角标点 + 拉丁 + 希腊 + 西里尔 + 数字全角），
@@ -19,19 +19,10 @@ gen_subset.py —— 把 DreamHanSansSC-W17.ttf 子集化为"项目够用"的几
      （典型：々 U+3005 叠字符、〜 U+301C 波浪线 —— 日文标题里很常见）；
    * 减去 GB2312 已有的部分，只留增量（不重复占体积）。
 
-3. DreamHanSansSC-W17-jp2.ttf      日文"生僻"补充（2 bpp）
-   * JIS X 0208 **第 2 水準**汉字（区 48~84，3390 字，人名/地名里的生僻字，
-     如 凪 雫 栞 等），同样减去 GB2312。
-
-为什么要分三个、而不是合成一个大字体
-------------------------------------
-fonts 分区只有 2.75 MB，五份字体合计已经 2.73 MB。合并成一个 4 bpp
-大字体需要 +384 KB（放不下）；而降成 2 bpp 又会让**整套中文和拉丁字母**一起变糙。
-分成"主字体 + 日文补充"后：
-  * 中文/UI 文字保持原来的 4 bpp 质量（一点没动）；
-  * 日文**常用**字也是 4 bpp，和旁边的中文字形观感一致；
-  * 只有日文**生僻**字降到 2 bpp（本来就极少见，且找不到同排的 4 bpp 邻居对比）。
-五份按 `fallback` 串起来（见 components/ui_font/ui_font.c）。
+3. DreamHanSansSC-W17-jp2.ttf      JIS 第 2 水準及 IME 增量（2 bpp）
+   * 合并 IME 完整字表中的扩展词库用字和键盘符号，扣除其余 16 px 字体已有的字符。
+4. DreamHanSansSC-W17-dict.ttf     拼音基础词典及自定义补充（2 bpp）
+5. DreamHanSansSC-W17-lv1.ttf      22 px 标题（4 bpp）
 
 用法（务必用本工程 tools/font/venv，禁止全局 pip）：
     tools\\font\\venv\\Scripts\\python.exe tools\\font\\gen_subset.py
@@ -229,16 +220,28 @@ def main() -> int:
                           "自定义补充字符表，会被一并读入"))
     ap.add_argument("--no-dict", action="store_true",
                     help="不并入输入法词典里的生僻字（只切 GB2312 + 日文）")
+    ap.add_argument("--ime-charset", type=Path,
+                    help="IME 完整字表（默认使用组件 generated/charset_full.txt）")
     args = ap.parse_args()
 
     if not SRC.exists():
         sys.exit(f"找不到源字体：{SRC}")
 
+    ime = set()
+    if not args.no_dict:
+        charset = args.ime_charset or args.dict_dir.parent.parent / "generated" / "charset_full.txt"
+        if not charset.is_file():
+            ap.error(f"找不到 IME 完整字表 {charset}，请先运行组件的 tools/gen_charset.py "
+                     "或用 --ime-charset 指定字表")
+        ime = set(charset.read_text(encoding="utf-8-sig").splitlines())
+        if not ime or any(len(ch) != 1 for ch in ime):
+            ap.error(f"{charset} 应为每行一个字符的 UTF-8 字表")
+
     print(f"源字体 : {SRC.name}  {SRC.stat().st_size / 1048576:.2f} MB")
     DST.parent.mkdir(parents=True, exist_ok=True)
 
     gb = gb2312_charset()
-    print(f"\n[1/4] 主字体（GB2312 + ASCII + 符号）: {len(gb)} 个字符")
+    print(f"\n[1/5] 主字体（GB2312 + ASCII + 符号）: {len(gb)} 个字符")
     make_subset(gb, DST)
 
     # ---- 生僻字/补充表单独一份（2bpp，见 DST_DICT 的说明）----
@@ -246,17 +249,18 @@ def main() -> int:
     if not args.no_dict:
         extra = dict_charset(args.dict_dir)
     extra -= gb                      # 主字体已有的不要重复占体积
-    print(f"\n[2/4] 生僻字补充（词典 + extra_chars.txt，减去主字体）: {len(extra)} 个字符")
+    print(f"\n[2/5] 生僻字补充（词典 + extra_chars.txt，减去主字体）: {len(extra)} 个字符")
     make_subset(extra, DST_DICT)
 
     # 日文补充：只留 GB2312 没有的部分（增量），避免和主字体重复占体积
     covered = gb | extra
     jp1 = (jis_symbols() | jis_level1()) - covered
-    print(f"\n[3/4] 日文常用补充（JIS 区 1~8 记号 + 第 1 水準，减去 GB2312）：{len(jp1)} 个字符")
+    print(f"\n[3/5] 日文常用补充（JIS 区 1~8 记号 + 第 1 水準，减去 GB2312）：{len(jp1)} 个字符")
     make_subset(jp1, DST_JP1)
 
-    jp2 = jis_level2() - covered - jp1
-    print(f"\n[4/4] 日文生僻补充（JIS 第 2 水準，减去 GB2312）：{len(jp2)} 个字符")
+    # 保持原有字体的优先级和 bpp，只把扩展词典、键盘符号的缺字补进 2 bpp 段。
+    jp2 = (jis_level2() | ime) - covered - jp1
+    print(f"\n[4/5] 日文生僻字及 IME 增量：{len(jp2)} 个字符")
     make_subset(jp2, DST_JP2)
 
     # ---- 22 px 大标题字体（第一级汉字）----

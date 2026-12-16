@@ -10,7 +10,7 @@
  *     sc16    GB2312 + ASCII + LVGL 图标   4 bpp   ← 中文/UI 主字体
  *     sc22    GB2312 第一级 + 符号 + ASCII 4 bpp   ← 22 px 大标题
  *     jp1     JIS 第 1 水準 + 日文记号     4 bpp   ← 常用日文汉字
- *     jp2     JIS 第 2 水準                2 bpp   ← 生僻日文汉字
+ *     jp2     JIS 第 2 水準 + IME 增量     2 bpp   ← 生僻字及键盘符号
  *     dict16  词典生僻字 + extra_chars     2 bpp   ← 链尾补充
  *
  * 字形位图 / glyph_dsc 都指在 flash 映射区（不复制到 RAM），只有 cmap 表
@@ -26,7 +26,7 @@
  * 在映射区里是只读的，fallback 字段不能就地改 —— 所以 ui_font.c 把每个
  * 字体复制成一份**可写的 lv_font_t**（几十字节，共享同一份 dsc/位图）再串链：
  *
- *     sc16(常用中文,4bpp) → jp1(常用日文,4bpp) → jp2(生僻日文,2bpp)
+ *     sc16(常用中文,4bpp) → jp1(常用日文,4bpp) → jp2(日文及 IME 补充,2bpp)
  *         → dict16(生僻字+补充表,2bpp)
  *
  *     sc22(22px 标题) → sc16 链（第一级之外的字落到 16 px 同一个字，
@@ -40,12 +40,7 @@
  *   - fonts 分区没烧 / 校验失败时，ui_font_init() 会退回 LVGL 默认字体
  *     （中文会变方框，但不会崩），并把原因打到串口。
  *
- * 体积账（实测）
- * -------------
- *   16 px 主字体 1.01 MB + jp1 4.1 KB + jp2 0.6 KB + dict16 762 KB ≈ 1.78 MB
- *   22 px 大标题（ui_font_sc22，GB2312 第一级）1.02 MB
- *   镜像合计 2.73 MB（fonts 分区 2.75 MB，见 partitions.csv）。
- *   app 槽因此从 12.31 MB 缩到 9.56 MB；固件实测 9.31 MB，仍余约 261 KB。
+ * IME 的候选栏、键帽共用 ui_font_text，字体镜像大小见 docs/font-partition.md。
  */
 #pragma once
 

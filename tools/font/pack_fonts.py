@@ -471,6 +471,8 @@ def detect_large():
         m = re.search(r"^CONFIG_LV_FONT_FMT_TXT_LARGE=(\w+)$", text, re.M)
         if m:
             return m.group(1) == "y"
+        if re.search(r"^# CONFIG_LV_FONT_FMT_TXT_LARGE is not set$", text, re.M):
+            return False
     return None
 
 

@@ -49,3 +49,21 @@ void as_fmt_bytes(uint64_t bytes, char *out, size_t cap)
         snprintf(out, cap, "%u B", (unsigned)bytes);
     }
 }
+
+/*
+ * KB/s → 人看的字符串。SD 测速结果（顺序读写）用它：
+ * 卡的速度跨三个数量级（几十 KB/s ~ 几十 MB/s），超过 1024 KB/s 换成 MB/s 才好读。
+ * 整数运算、不用 %f。
+ */
+void as_fmt_speed_kbps(uint32_t kbps, char *out, size_t cap)
+{
+    if (!out || cap == 0) {
+        return;
+    }
+    if (kbps >= 1024u) {
+        const uint32_t t = (uint32_t)(((uint64_t)kbps * 10u) / 1024u);
+        snprintf(out, cap, "%u.%u MB/s", (unsigned)(t / 10u), (unsigned)(t % 10u));
+    } else {
+        snprintf(out, cap, "%u KB/s", (unsigned)kbps);
+    }
+}

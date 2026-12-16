@@ -79,6 +79,7 @@
 
 - 烧录速率使用环境变量 `ESPBAUD`，不要使用命令行 `-b`：`-b` 会同时改变 monitor 波特率，导致日志乱码
 - 修改 `partitions.csv` 后必须 `fullclean` 并重烧分区表
+- 从内嵌 IME 字体的旧版本升级时，请按[字体分区说明](docs/font-partition.md)核对本地 `sdkconfig`，用 `flash` 同时更新 app 和 `fonts.bin`。单刷 app 会与旧字库的描述符布局不匹配
 - `dict` 分区（拼音词库）需要单独烧写一次，否则拼音输入法不可用
 - 增量构建通过不代表从零构建通过；新增源文件时请同步更新组件的 `CMakeLists.txt`
 

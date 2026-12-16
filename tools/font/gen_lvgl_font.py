@@ -13,16 +13,15 @@ GB2312 全集的字体。
 GB2312 是**简体中文**字符集，日文汉字里有大量字形/码位都不在其中的字
 （典型：鎖 U+9396、転 U+8EE2 —— 中文对应的是 锁 / 转，码位不同），
 于是"鎖那 - 夏休みの転校生"这类日文曲名会缺字成方框。
-LVGL 9 的 `lv_font_t.fallback` 支持"本字体找不到字形就去备用字体找"（递归），
-所以这里生成两份**只含增量**的日文补充字体，挂在主字体后面：
+LVGL 9 的 `lv_font_t.fallback` 支持在主字体找不到字形时依次查找补充字体。
+拼音输入法和 UI 共用下面的 16 px 字体链。
 
     ui_font_sc16    (GB2312 + ASCII + 图标, 4 bpp)    ← 中文/UI，一点没动
       └─ ui_font_jp1_16 (JIS 第 1 水準 + 日文记号,  4 bpp)  ← 常用日文汉字
-           └─ ui_font_jp2_16 (JIS 第 2 水準,        2 bpp)  ← 生僻日文汉字
+           └─ ui_font_jp2_16 (JIS 第 2 水準和 IME 增量, 2 bpp)
+                └─ ui_font_dict16 (词典生僻字, 2 bpp)
 
-为什么 jp2 用 2 bpp：fonts 分区只有 2.75 MB，五份字体（sc16/sc22/jp1/jp2/
-dict16）要一起塞进去。4 bpp 的 jp2 会把镜像顶出分区（见 gen_subset.py 的说明）；
-生僻字降到 2 bpp 肉眼几乎无感，而中文主字体与常用日文汉字仍是 4 bpp。
+为节省 fonts 分区空间，jp2 和 dict16 使用 2 bpp。主字体与 jp1 保持 4 bpp。
 
 为什么不压缩（--no-compress）
 -----------------------------
@@ -38,7 +37,7 @@ LV_FONT_FMT_TXT_PLAIN 分支），3 bpp 只有压缩路径才有 —— 所以�
 components/ui_font/ui_font_sc16.c    中文主字体（约 950 KB 常量数据）
 components/ui_font/ui_font_sc22.c    22 px 大标题（GB2312 第一级）
 components/ui_font/ui_font_jp1_16.c  日文常用补充
-components/ui_font/ui_font_jp2_16.c  日文生僻补充
+components/ui_font/ui_font_jp2_16.c  日文生僻字及 IME 扩展字符
 components/ui_font/ui_font_dict16.c  词典生僻字 + extra_chars
 
 这些 .c **不再编进 app**：它们是 tools/font/pack_fonts.py 的输入，打包成
