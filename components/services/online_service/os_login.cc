@@ -1,5 +1,5 @@
 /*
- * os_login.cc —— 登录态：cookie（内置 / SD / 压缩 / 存盘）+ 昵称 + 扫码三接口 + 登出
+ * os_login.cc —— 登录态：cookie（内置 / NVS / 压缩）+ 昵称 + 扫码三接口 + 登出
  *
  * 逐字搬自原 online_service.cc：
  *   cookie_pick               2202–2239（内置 cookie 的条件编译块内）
@@ -21,8 +21,8 @@
  *   1) cookie_pick 从"内置 cookie"的 #if 块里**提出来**成公共静态函数：它本身是
  *      纯逻辑，与 ONLINE_NCM_CK_BUILTIN 无关；提出来后 `#else` 桩里那份不退化的
  *      行为与原来完全一致（原桩不使用它）。同时它现在能被 host 单测直接调到。
- *   2) cookie_compact 的 `static char pairs[12][1024]`（~12 KB）与 net_cookie_save
- *      的 `static char compact[2048]` **必须留在 static**：注释 2345–2349 记录了
+ *   2) cookie_compact 的 `static char pairs[12][1024]`（~12 KB）与文件级
+ *      `s_cookie_compact[2048]` **必须留在 static**：注释 2345–2349 记录了
  *      放栈上导致 `Stack protection fault` 的真机事故。
  *   3) 扫码轮询路径**必须带 timestamp**，否则服务端缓存第一次的 801（见函数注释）。
  */
@@ -34,6 +34,7 @@
 #include <strings.h>
 
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "mbedtls/base64.h"
 #include "nvs.h"
@@ -50,7 +51,9 @@
 
 static const char *TAG = "online";
 
-static char s_net_cookie[NET_COOKIE_MAX];
+static char s_net_cookie[NET_COOKIE_MAX];   /* 运行期只放压缩后的 cookie（发请求头用） */
+/* 压缩输出暂存（~2 KB）：纯数据，放 PSRAM BSS（不直接交给 NVS 读写） */
+static EXT_RAM_BSS_ATTR char s_cookie_compact[NET_COOKIE_SEND];
 static bool s_net_cookie_loaded;
 static bool s_net_logged_in;
 /* 已登录账号昵称（NVS 持久化；空串 = 未知）。见 NVS_KEY_NICK 与
@@ -70,10 +73,10 @@ static bool s_net_avatar_loaded;
  *
  * 三种情况都**不启用**：Kconfig 留空 / 文件不存在 / 文件里没有 MUSIC_U。
  * 那时 ONLINE_NCM_CK_BUILTIN 未定义，代码走的就是"没有这个功能"的老路
- * （扫码登录 + SD 上存的 cookie），不报错也不提示。
+ * （扫码登录 + NVS 里存的 cookie），不报错也不提示。
  *
- * 地位：**扫码登录的替代品，不是替代登录态**。SD 上有扫码存下来的 cookie 时
- *       以 SD 为准（那是账号真实登录出来的，比固件里烘死的更新）。
+ * 地位：**扫码登录的替代品，不是替代登录态**。NVS 里有扫码存下来的 cookie 时
+ *       以 NVS 为准（那是账号真实登录出来的，比固件里烘死的更新）。
  */
 #if defined(ONLINE_NCM_CK_BUILTIN)
 
@@ -178,43 +181,93 @@ bool os_cookie_builtin_load(void)
 
 #endif /* ONLINE_NCM_CK_BUILTIN */
 
+/*
+ * 从 NVS 读取完整原始 cookie 并压缩进 s_net_cookie。
+ * 键：'online'/'netck'（blob，内容为扫码 803 返回的原始 cookie 串，结尾带 '\0'）。
+ * 成功置 s_net_logged_in，失败保持 false（由 os_cookie_load 决定是否退回内置 cookie）。
+ */
+static void cookie_nvs_load(void)
+{
+    s_net_cookie[0] = '\0';
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) {
+        return;
+    }
+    size_t len = 0;
+    esp_err_t err = nvs_get_blob(h, NVS_KEY_NET_COOKIE, NULL, &len);
+    if (err != ESP_OK || len == 0) {
+        nvs_close(h);
+        return;
+    }
+    /*
+     * nvs_get_blob 读 flash 时 cache 可能被关掉，接收缓冲必须放内部 RAM：
+     * 常规凭证直接复用 4 KB 的 s_net_cookie；只有超长 blob 才临时申请内部堆。
+     */
+    char *heap_raw = NULL;
+    char *raw = s_net_cookie;
+    if (len + 1 > sizeof(s_net_cookie)) {
+        heap_raw = (char *)heap_caps_malloc(len + 1, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (!heap_raw) {
+            nvs_close(h);
+            ESP_LOGW(TAG, "cookie NVS blob 太长（%u 字节）且内部堆不够", (unsigned)len);
+            return;
+        }
+        raw = heap_raw;
+    }
+    size_t got = len;
+    err = nvs_get_blob(h, NVS_KEY_NET_COOKIE, raw, &got);
+    nvs_close(h);
+    if (err != ESP_OK || got == 0) {
+        ESP_LOGW(TAG, "cookie NVS read failed: %s", esp_err_to_name(err));
+        if (raw == s_net_cookie) {
+            s_net_cookie[0] = '\0';
+        }
+        free(heap_raw);
+        return;
+    }
+    raw[got] = '\0';
+    for (size_t i = 0; i < got; i++) {   /* 去掉可能被写进去的换行 */
+        if (raw[i] == '\n' || raw[i] == '\r') {
+            raw[i] = '\0';
+            break;
+        }
+    }
+    const size_t raw_len = strlen(raw);
+    if (raw_len == 0) {
+        free(heap_raw);
+        return;
+    }
+    if (!strstr(raw, "MUSIC_U=")) {
+        ESP_LOGW(TAG, "NVS cookie 里没有 MUSIC_U：视为未登录，请重新扫码");
+        if (raw == s_net_cookie) {
+            s_net_cookie[0] = '\0';
+        }
+        free(heap_raw);
+        return;
+    }
+    os_cookie_compact(raw, s_cookie_compact, sizeof(s_cookie_compact));
+    snprintf(s_net_cookie, sizeof(s_net_cookie), "%s", s_cookie_compact);
+    s_net_logged_in = (strstr(s_net_cookie, "MUSIC_U=") != NULL);
+    ESP_LOGI(TAG, "netease cookie loaded from NVS (raw %u -> compact %u bytes)",
+             (unsigned)raw_len, (unsigned)strlen(s_net_cookie));
+    free(heap_raw);
+}
+
 void os_cookie_load(void)
 {
     if (s_net_cookie_loaded) {
         return;
     }
     s_net_cookie_loaded = true;
-    FILE *f = fopen(NET_COOKIE_FILE, "rb");
-    if (!f) {
-        /* 没登录过（或 SD 没挂）：还能退到编进固件的内置 cookie */
-        s_net_logged_in = os_cookie_builtin_load();
-        return;
-    }
-    size_t n = fread(s_net_cookie, 1, sizeof(s_net_cookie) - 1, f);
-    fclose(f);
-    for (size_t i = 0; i < n; i++) {   /* 去掉可能被写进去的换行 */
-        if (s_net_cookie[i] == '\n' || s_net_cookie[i] == '\r') {
-            s_net_cookie[i] = '\0';
-            n = i;
-            break;
-        }
-    }
-    s_net_cookie[n] = '\0';
-    s_net_logged_in = (s_net_cookie[0] != '\0');
-    /*
-     * 旧版本用 1024 字节上限存 cookie，会把 MUSIC_U（排在很后面）**截断掉**，
-     * 于是文件在、登录态却无效。这里做一次体检：有文件但没有 MUSIC_U 就当未登录，
-     * 免得界面停在"已登录"却什么都拉不到（用户只会看到"扫码后没反应"）。
-     */
-    if (s_net_logged_in && !strstr(s_net_cookie, "MUSIC_U=")) {
-        ESP_LOGW(TAG, "cookie 里没有 MUSIC_U（旧版截断残留）：视为未登录，请重新扫码");
-        s_net_logged_in = false;
-    }
-    ESP_LOGI(TAG, "netease cookie %s (%u bytes)", s_net_logged_in ? "loaded" : "empty",
-             (unsigned)n);
+    s_net_cookie[0] = '\0';
+    s_net_logged_in = false;
+    cookie_nvs_load();
     if (!s_net_logged_in) {
-        /* SD 上没有可用的扫码登录态 → 退到编进固件的内置 cookie */
+        /* NVS 没有可用的扫码登录态 → 退到编进固件的内置 cookie */
         s_net_logged_in = os_cookie_builtin_load();
+        if (!s_net_logged_in) {
+            ESP_LOGI(TAG, "netease cookie not found (not logged in)");
+        }
     }
 }
 
@@ -227,7 +280,7 @@ void os_cookie_load(void)
  *     Secure/HttpOnly/SameSite/Version）；
  *   - **同名只留最后一个**（Set-Cookie 列表里后面的才是最新的；旧实现不敢去重，
  *     于是同一个名字带不同 Path 重复了七八次，白白撑爆 URL）；
- *   - 结果是可直接发送/存盘的形式，通常 200~400 字节。
+ *   - 结果是可直接放进 X-Netease-Cookie 请求头的压缩形式，通常 200~400 字节。
  */
 void os_cookie_compact(const char *raw, char *out, size_t cap)
 {
@@ -336,22 +389,30 @@ void os_cookie_save(const char *cookie)
     if (!cookie || !cookie[0]) {
         return;
     }
-    static EXT_RAM_BSS_ATTR char compact[NET_COOKIE_SEND];  /* 同上：不放栈，也不占内部 BSS */
-    os_cookie_compact(cookie, compact, sizeof(compact));
-    snprintf(s_net_cookie, sizeof(s_net_cookie), "%s", compact);
+    os_cookie_compact(cookie, s_cookie_compact, sizeof(s_cookie_compact));
+    snprintf(s_net_cookie, sizeof(s_net_cookie), "%s", s_cookie_compact);
     s_net_logged_in = true;
     s_net_cookie_loaded = true;
 
-    FILE *f = fopen(NET_COOKIE_FILE, "wb");
-    if (!f) {
-        ESP_LOGW(TAG, "cookie save failed (SD 没挂？登录态只在内存里)");
-        return;
+    /* 完整原始 cookie 原样存 NVS（blob 末尾带 '\0'），不再落 SD 卡 */
+    const size_t raw_len = strlen(cookie);
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(h, NVS_KEY_NET_COOKIE, cookie, raw_len + 1);
+        if (err == ESP_OK) {
+            err = nvs_commit(h);
+        }
+        nvs_close(h);
     }
-    fwrite(s_net_cookie, 1, strlen(s_net_cookie), f);
-    fclose(f);
-    /* 两个长度都打出来：raw 是服务端给的，compact 是我们真正存/发的大小 */
-    ESP_LOGI(TAG, "netease cookie saved (raw %u -> compact %u bytes, MUSIC_U %s)",
-             (unsigned)strlen(cookie), (unsigned)strlen(s_net_cookie),
+    if (err != ESP_OK) {
+        /* 落盘失败不影响本次使用（内存里已经有了），但重启要重新扫码 —— 说清楚 */
+        ESP_LOGW(TAG, "netease cookie save to NVS failed: %s (登录态只在内存里)",
+                 esp_err_to_name(err));
+    }
+    /* 两个长度都打出来：raw 是服务端给的（存 NVS），compact 是我们真正发的大小 */
+    ESP_LOGI(TAG, "netease cookie saved to NVS (raw %u -> compact %u bytes, MUSIC_U %s)",
+             (unsigned)raw_len, (unsigned)strlen(s_net_cookie),
              strstr(s_net_cookie, "MUSIC_U=") ? "ok" : "MISSING!");
 }
 
@@ -364,15 +425,13 @@ bool online_netease_logged_in(void)
 /*
  * 重读 cookie：只在"当前判定未登录"时才真去读。
  *
- * 使用场景（用户 2026-10 报"重启后进在线页，歌单什么的都没加载出来"）：
- *   开机后立刻进在线页时 SD 可能还没挂上，那次 fopen 失败被 net_cookie_load()
- *   当成了"没登录过"（它会 latch）——界面于是停在未登录态，之后 SD 挂好也不会再读。
- *   账号页每次重建都调一次本函数，挂载完成后自动恢复登录态。
+ * cookie 现在存 NVS，不存在 SD 晚挂的时序问题；保留本接口兼容现有 UI / 账号请求的调用，
+ * 并在"开机时 NVS 里还没有、之后才写入"的情况下再确认一次。
  */
 esp_err_t online_netease_cookie_reload(void)
 {
     if (s_net_logged_in) {
-        return ESP_OK;                     /* 内存里已经有了，不用再碰 SD */
+        return ESP_OK;                     /* 内存里已经有了，不用再读 NVS */
     }
     s_net_cookie_loaded = false;           /* 允许 os_cookie_load() 再读一次 */
     s_net_cookie[0] = '\0';
@@ -510,10 +569,25 @@ const char *online_netease_cookie(void)
 
 esp_err_t online_netease_logout(void)
 {
-    s_net_cookie[0] = '\0';
+    memset(s_net_cookie, 0, sizeof(s_net_cookie));
     s_net_logged_in = false;
     s_net_cookie_loaded = true;
-    remove(NET_COOKIE_FILE);
+
+    /* 擦掉 NVS 里的登录凭证（键不存在也算成功） */
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
+        esp_err_t err = nvs_erase_key(h, NVS_KEY_NET_COOKIE);
+        if (err == ESP_ERR_NVS_NOT_FOUND) {
+            err = ESP_OK;
+        }
+        if (err == ESP_OK) {
+            err = nvs_commit(h);
+        }
+        nvs_close(h);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "netease cookie erase from NVS failed: %s", esp_err_to_name(err));
+        }
+    }
     online_netease_nickname_set(NULL);  /* 昵称跟着一起清，别让下个账号看到上个的 */
     online_netease_avatar_set(NULL);    /* 头像同理 */
     online_netease_uid_set(NULL);       /* uid 同理：留着会让 /likelist 查错人 */

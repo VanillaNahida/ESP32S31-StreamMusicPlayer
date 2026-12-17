@@ -63,6 +63,8 @@ extern "C" {
 #define NVS_KEY_AVATAR     "avatar"
 /* 已登录账号 uid（/likelist 必填；同上，省掉开机那次 /user/account 往返） */
 #define NVS_KEY_UID        "uid"
+/* 网易云登录凭证：扫码 803 响应里的**完整原始 cookie**（NVS blob，内容含结尾 '\0'） */
+#define NVS_KEY_NET_COOKIE "netck"
 
 /* ---------------------------------------------------------------- 在线接口一览
  *

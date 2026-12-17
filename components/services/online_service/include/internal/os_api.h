@@ -22,7 +22,6 @@
 #include "esp_err.h"
 
 #include "internal/os_account.h"   /* NET_BASE_* / NET_NVS_* */
-#include "internal/os_state.h"     /* ONLINE_ROOT（cookie 落盘路径用） */
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,7 +33,8 @@ extern "C" {
  * 无关项，真正要的只有 MUSIC_U（值本身就有 ~700 字符！）/__csrf 几个。
  * 旧值 1024 会把它**截断**，而 MUSIC_U 恰好在后面 —— 结果就是"登录成功了但账号
  * 接口全是匿名"，日志特征：`cookie saved (1023 bytes)` 之后 /user/account 要登录。
- * 现在：原始串按 4 KB 收（3875 刚好放得下），存盘/发送用**压缩后**的形式。
+ * 现在：**完整原始串**原样以 NVS blob 存到 'online'/'netck'（不写 SD 卡），
+ * 发送请求头仍用**压缩后**的形式。
  * ⚠ NET_COOKIE_SEND 必须 ≥ MUSIC_U 的长度 + 其它白名单项：
  *   曾用 1024 配 `pairs[24][160]`，MUSIC_U 值 ~700 字符 > 160 被整条丢掉，
  *   日志就是 `compact 101 bytes, MUSIC_U MISSING!`（2026-10 真机踩过）。
@@ -50,9 +50,6 @@ extern "C" {
  *   所以平时不占内存）。
  */
 #define NET_JSON_MAX      (512 * 1024)
-
-/* cookie 落盘路径 */
-#define NET_COOKIE_FILE   ONLINE_ROOT "/netease_cookie.txt"
 
 /*
  * 拼 base + path 发 GET，返回 JSON 文本（调用方 free）。

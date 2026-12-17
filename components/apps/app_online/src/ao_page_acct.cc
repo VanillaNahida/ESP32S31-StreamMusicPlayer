@@ -346,7 +346,7 @@ void ao_acct_rebuild(void)
     lv_obj_clean(list);
 
     /*
-     * ★ "当前判定未登录"时再读一次 SD 上的 cookie：开机后 SD 可能晚挂上，
+     * ★ "当前判定未登录"时再读一次 NVS 里的 cookie：开机时内存可能尚未加载（NVS 里已有凭证），
      *   那一次读不到并不代表没登录过（见 online_netease_cookie_reload 的说明）。
      */
     if (!ao_logged_in()) {

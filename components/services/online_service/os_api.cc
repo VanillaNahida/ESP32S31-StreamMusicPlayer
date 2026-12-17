@@ -45,9 +45,9 @@ esp_err_t os_net_api_get_ex(const char *path, bool with_cookie, char **out_json)
     const char *ck = NULL;
     if (with_cookie) {
         /*
-         * ★ 发账号类请求前再确认一次登录态：开机后 SD 晚挂 / cookie 文件刚写好时，
-         *   第一次读到的是"空 cookie"，服务端会**按游客返回**（不是报错）——
-         *   表现就是"重启后歌单/每日推荐都是空的或者别人的"。这里补一次重读。
+         * ★ 发账号类请求前再确认一次登录态：cookie 现在存 NVS，若内存尚未加载
+         *   而 NVS 里已有凭证（或刚在别处写入），先补读一次；没有才按游客发。
+         *   服务端"没有 MUSIC_U 就按游客返回"，不会报错，所以这里要兜住。
          */
         online_netease_cookie_reload();
         ck = online_netease_cookie();

@@ -18,7 +18,7 @@
  *   os_stream_url.cc  播放地址 302 解析（+ MP3 码率 → 时长估算）
  *   os_history.cc     搜索历史（NVS）
  *   os_api.cc         自建 API 服务：带 cookie 的 GET
- *   os_login.cc       cookie（内置 / SD / 压缩 / 存盘）+ 昵称 + 扫码登录 + 登出
+ *   os_login.cc       cookie（内置 / NVS / 压缩）+ 昵称 + 扫码登录 + 登出
  *   os_account.cc     账号 API base + 账号信息 / 歌单分页 / 每日推荐 / 直链
  *
  * 对外契约（include/online_service.h）一行未改；线程模型也不变：
@@ -72,7 +72,7 @@ esp_err_t online_service_init(void)
     os_playlists_nvs_load();
     os_history_nvs_load();
     os_nick_load();           /* 账号昵称：重启后不等网络就能显示"已登录：XX" */
-    os_cookie_load();         /* 登录态：SD 已挂的话这里就能恢复，省得界面闪一下未登录 */
+    os_cookie_load();         /* 登录态：从 NVS 恢复（不再依赖 SD 卡），省得界面闪一下未登录 */
     os_state_set_ready();
     ESP_LOGI(TAG, "online service ready: %u playlist id(s)",
              (unsigned)os_state_playlist_count());

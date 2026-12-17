@@ -227,8 +227,9 @@ esp_err_t online_song_cover_data(const online_song_t *song, uint8_t **out, size_
  *   GET {base}/login/qr/create?key=<k>&qrimg=true  → data.qrurl（手机扫的链接）
  *                                                    data.qrimg（"data:image/png;base64,…"）
  *   GET {base}/login/qr/check?key=<k>              → code 800/801/802/803
- * 803（登录成功）时响应里带 cookie → 存到 /sdcard/online/netease_cookie.txt，
- * 之后所有账号接口都带 **X-Netease-Cookie 请求头**调（见 os_api.cc）。
+ * 803（登录成功）时响应里带 cookie → 完整原始串以 NVS blob 存到
+ * 'online'/'netck'（不再写 SD 卡），之后所有账号接口都带
+ * **X-Netease-Cookie 请求头**调（见 os_api.cc）。
  *
  * ⚠ base 是**可配置**的（NVS 'online'/'nb'）：服务可能跑在你的 PC 上（局域网 IP:3000）
  *   或部署到公网，固件不硬编码。
@@ -252,7 +253,7 @@ esp_err_t online_netease_qr_poll(const char *key, int *out_code);
 
 /*
  * 登录态。cookie 有两个来源，按优先级：
- *   1) SD 上扫码登录存下来的 /sdcard/online/netease_cookie.txt（最新，优先）；
+ *   1) 扫码登录后存在 NVS 里的完整 cookie（'online'/'netck'，最新，优先）；
  *   2) 构建期编进固件的内置 cookie —— 见 main/Kconfig.projbuild 的
  *      CONFIG_ONLINE_NETEASE_CK_FILE（相对工程根目录的路径，默认 assets/ncm-ck.txt，
  *      留空 = 不启用）。有这个时开机即为已登录，不用扫码。
@@ -262,11 +263,9 @@ bool online_netease_logged_in(void);
 const char *online_netease_cookie(void);      /* 未登录返回空串，不是 NULL */
 
 /*
- * 重新从 SD 读一次 cookie（只在**当前判定为未登录**时才有意义，已登录时直接返回）。
- *
- * 为什么需要它：开机后马上进在线页时，SD 卡可能还没挂上 —— 那次 fopen 失败并不
- * 代表"没登录过"，但 net_cookie_load() 一旦下了结论就会一直沿用，界面于是永远停在
- * "未登录"，用户得重新扫码。UI 在重建账号页时调这个，挂载完成后就能自动恢复登录态。
+ * 重新从 NVS 读一次 cookie（只在**当前判定为未登录**时才有意义，已登录时直接返回）。
+ * cookie 改存 NVS 后不再依赖 SD 挂载时序；保留本接口兼容现有 UI 调用，并在
+ * "开机时 NVS 里还没有、之后才写入"的情况下再确认一次。
  */
 esp_err_t online_netease_cookie_reload(void);
 
@@ -299,7 +298,7 @@ esp_err_t online_netease_avatar_set(const char *url);
  */
 esp_err_t online_netease_avatar_data(const char *url, uint8_t **out, size_t *out_len);
 
-/* 退出登录：清内存 + 删 SD 上的 cookie 文件 */
+/* 退出登录：清内存 + 擦除 NVS 里的 cookie（及昵称/头像/uid） */
 esp_err_t online_netease_logout(void);
 
 /* ---------------------------------------------------------------- 账号数据
@@ -467,7 +466,7 @@ esp_err_t online_qq_nickname_set(const char *name);
 const char *online_qq_musicid(void);
 /* 退出登录：清内存 + NVS + 上游托管副本（不可逆，要重新扫码） */
 esp_err_t online_qq_logout(void);
-/* 重新从 NVS 读一次凭证（与 online_netease_cookie_reload 对称；NVS 无需等 SD） */
+/* 重新从 NVS 读一次凭证（与 online_netease_cookie_reload 对称） */
 esp_err_t online_qq_cred_reload(void);
 
 /* 取二维码：identifier（≤128 字节）+ **PNG 原始字节**（调用方 free） */

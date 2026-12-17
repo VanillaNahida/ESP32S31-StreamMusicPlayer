@@ -68,8 +68,8 @@ void ao_nickname_clear(void)
 
 void ao_login_state_reload(void)
 {
-    /* 网易云：开机后 SD 可能还没挂上，那次读不到不代表没登录过；
-     * QQ：凭证在 NVS 里，没有这个时序问题，但接口保留对称。 */
+    /* 网易云与 QQ 的凭证现在都在 NVS 里，没有 SD 晚挂的时序问题；
+     * 仍调用重读接口，兜住"内存尚未加载 / 之后才写入"的情况并保持两者对称。 */
     if (ao_is_qq()) {
         online_qq_cred_reload();
     } else {

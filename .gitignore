@@ -17,3 +17,5 @@ assets/fonts/DreamHanSansSC-W17-jp1.ttf
 assets/fonts/DreamHanSansSC-W17-jp2.ttf
 assets/fonts/DreamHanSansSC-W17-subset.ttf
 __pycache__/
+nvs_data/
+docs/ESP32-S31-Korvo-1_20260813/

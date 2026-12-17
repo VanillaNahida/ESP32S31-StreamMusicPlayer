@@ -1,0 +1,37 @@
+# ESP32-S31-Korvo-1 流媒体音乐播放器 分区表（32 MB Flash）
+#
+# 与 partitions.csv 的区别：
+#   - nvs ~ fonts 六个分区偏移/大小完全一致（0x22000 之前 + dict + fonts 布局不变），
+#     换表后无需重烧 dict / fonts，NVS 里的设置也保留；
+#   - 只是把单 app 槽从 0x990000(9.56 MB) 扩到 0x1990000(25.56 MB)，吃满 32 MB。
+#
+# 空间账（32 MB = 0x2000000）：
+#   0x22000 之前：bootloader/分区表/nvs/otadata/phy_init/coredump
+#   dict     0x38E000 = 3.72 MB（词库 3.71 MB，余 12 KB）
+#   fonts    0x2C0000 = 2.75 MB（字体镜像 2.73 MB，余 17 KB）
+#   mainapp  0x1990000 = 25.56 MB（0x2000000 - 0x670000）
+#
+# 启用方法（换 32 MB flash 后）：
+#   1. sdkconfig 里改三项（或 idf.py menuconfig）：
+#        CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+#        CONFIG_ESPTOOLPY_FLASHSIZE="32MB"
+#        CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_32mb.csv"
+#      menuconfig 路径：Serial flasher config -> Flash size -> 32 MB；
+#                      Partition Table -> Custom partition table CSV filename -> partitions_32mb.csv
+#   2. `& .\tools\idf.ps1 fullclean` 后重编，再 `& .\tools\idf.ps1 -p COMx flash`（会重烧分区表）。
+#   ⚠ 不要删 sdkconfig 重新生成：components/gen_bmgr_codes/board_manager.defaults 来自板级
+#     文件，仍默认 16 MB + partitions.csv，会覆盖这里的 32 MB 配置，届时重新 menuconfig 一次。
+#
+
+# Name,     Type, SubType, Offset,   Size,     Flags
+nvs,        data, nvs,      0x9000,   0x6000,
+otadata,    data, ota,      0xf000,   0x2000,
+phy_init,   data, phy,      0x11000,  0x1000,
+coredump,   data, coredump, 0x12000,  0x10000,
+# dict：拼音系统词库原始 blob（不是 FAT；挂载由 ime_dict_vfs 做）
+dict,       data, 0x40,     0x22000,  0x38E000,
+# fonts：UI 位图字体的只读 blob（UIFP 格式），esp_partition_mmap() 直接映射
+fonts,      data, 0x41,     0x3B0000, 0x2C0000,
+# 单 app 槽：0x2000000 - 0x670000 = 0x1990000 = 25.56 MB（无 OTA A/B）
+# ⚠ app 分区的 SubType 只能是 factory/test/ota_N；写 "app" 会被 gen_esp32part 拒绝
+mainapp,    app,  factory,  0x670000, 0x1990000,

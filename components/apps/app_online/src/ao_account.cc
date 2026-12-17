@@ -294,7 +294,7 @@ void ao_account_result(esp_err_t err, const char *nick, uint32_t now)
         ESP_LOGW(TAG, "账号信息无效：cookie 已失效，请重新扫码");
     } else {
         /*
-         * ★ 网络/HTTP 失败**不等于**未登录！cookie 还在 SD 上，把界面打回未登录
+         * ★ 网络/HTTP 失败**不等于**未登录！cookie 还在 NVS 里，把界面打回未登录
          *   正是用户看到的"扫码成功后反而没反应"。这里保留登录态，只记日志。
          *   昵称会由 ao_acct_nick_kick_if_needed() 按节流（5 s 起、失败翻倍，
          *   上限 60 s）自动重试（以前这里"问过就不再问"，断网那次失败就让用户名
