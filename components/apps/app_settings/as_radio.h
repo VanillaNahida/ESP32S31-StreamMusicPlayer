@@ -1,15 +1,4 @@
-/*
- * as_radio.h —— 无线总开关（Wi-Fi / 蓝牙）
- *
- * 需求："给 wifi 和蓝牙添加开关，记忆开关状态，只有开启的时候才使用，
- * 不开启的话就释放资源"。
- *
- *   - 动作在**后台任务**里做：init/deinit 都是阻塞的（几百毫秒~1 秒），
- *     不能在 LVGL 任务里跑；任务必须**钉在 BTC 核**上（原因见 as_radio.cc 里的长注释）。
- *   - 开关位置由各页的 500 ms tick 按服务真实状态刷新（切换过程中先不刷，免得打架）。
- *
- * 这是本组件**唯一的跨任务点**：`as_radio_busy()` 的读写跨 LVGL 任务与 radio_sw 任务。
- */
+/* 无线总开关（Wi-Fi / 蓝牙） */
 #pragma once
 
 #include <stdbool.h>
@@ -42,7 +31,7 @@ lv_obj_t *as_radio_switch_row(lv_obj_t *parent, const char *sym, uint32_t accent
 /*
  * 把所有开关实例（主页一行 + 当前子页顶部一行）拉回"服务真实状态"。
  * 各页自己的 500 ms tick 都要调它 —— 这就是"主页与子页双向同步"。
- * ⚠ 正在切换（busy）时**故意不刷**：等服务给出结果再对齐，避免跟手指打架。
+ * 正在切换（busy）时故意不刷：等服务给出结果再对齐，避免跟手指打架。
  */
 void as_radio_sw_sync(void);
 

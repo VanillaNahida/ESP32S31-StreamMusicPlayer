@@ -1,25 +1,4 @@
-/*
- * app_momotalk.cc —— MomoTalk 聊天页（碧蓝档案里那个聊天软件）
- *
- * 需求与实现对应（2026-10 用户提）：
- *   1. 桌面图标用 assets/MomoTalk.png          → ui_icons.c 里的 momotalk_logo
- *   2. 页面照 assets/MomoTalk.html             → 粉色标题栏 + 左对方/右我方气泡
- *   3. 右上角那个 SVG 的 ✕ 保留                → 用 prepare_sources.ps1 把那段内联
- *      SVG 重绘成 PNG，再烘成 momotalk_close（见 ui_icons.h）
- *   4. 左上角图标用 assets/MomoIcon.png        → 它其实是 ICO，转成 momotalk_icon
- *   5. 左侧发送人默认头像用 assets/default.png → 它其实是 JPEG，转成 momotalk_avatar
- *      （居中裁方 + 圆形裁切显示）；**我方没有头像**（与 HTML 一致）
- *   6. 下方输入框，位置跟着输入法往上走      → 页面是 flex 列，键盘一开就把
- *      screen 的 pad_bottom 顶到键盘高度，flex 自己把输入条抬到键盘上方
- *   7. 输入框样式 [ 点击输入 ] [ 发送 ]        → 浅灰圆角输入框 + 蓝色"发送"按钮
- *   8. 发出去的消息由对方回一句"收到消息：xxx" → 延时 420ms 的 echo（初期测试用）
- *
- * 层级与返回：
- *   本页**自带**返回钮（右上角 ✕），所以描述符里带 APP_FLAG_NO_BACK，
- *   由路由决定不叠那个全局返回键（否则右上/左上会各有一个返回入口）。
- *
- * 字体：页面用的中文都在 GB2312 内（工具校验过），走 UI_FONT_TEXT 就不会缺字。
- */
+/* MomoTalk 消息列表和输入法。 */
 #include "app_momotalk.h"
 
 #include <stdio.h>
@@ -55,7 +34,7 @@ static const char *TAG = "app_momotalk";
 /*
  * 气泡小尖角。
  *
- * ★ 尖角对象的高度 = MT_TAIL_OFF + MT_TAIL_H，三角**画在对象内部**、
+ * 尖角对象的高度 = MT_TAIL_OFF + MT_TAIL_H，三角画在对象内部、
  *   从 y1+MT_TAIL_OFF 开始，而不是靠 translate_y 把整个对象往下挪 ——
  *   靠 translate 的话"对象的实际位置"和"draw 回调里 lv_obj_get_coords()
  *   拿到的位置"是不是同一个值，取决于 LVGL 把 translate 记在坐标里还是在
@@ -63,8 +42,8 @@ static const char *TAG = "app_momotalk";
  *   正好扎进气泡的圆角里（现象就是"三角形没贴合"）。
  *   把偏移烘进对象高度 + 画点里，这条依赖就没了。
  *
- * ★ MT_TAIL_OFF 取**气泡圆角半径**（MT_BUBBLE_RADIUS）：圆角那一段气泡的左边缘
- *   是往里收的，尖角竖边只有落在圆角**以下**的直边上才严丝合缝。
+ * MT_TAIL_OFF 取气泡圆角半径（MT_BUBBLE_RADIUS）：圆角那一段气泡的左边缘
+ *   是往里收的，尖角竖边只有落在圆角以下的直边上才严丝合缝。
  */
 #define MT_TAIL_W       UI_PX_W(7)       /* 气泡小尖角宽 */
 #define MT_TAIL_H       UI_PX_H(14)      /* 气泡小尖角高（竖边长度） */
@@ -79,7 +58,7 @@ static const char *TAG = "app_momotalk";
  * 220 ms + ease_out 接近 iOS/Android 聊天页的手感。 */
 #define MT_PAD_ANIM_MS  220
 
-/* ------------------------------------------------------------------ 配色（照 MomoTalk.html） */
+/* 配色（照 MomoTalk.html） */
 #define MT_C_PINK        0xFD8AA1     /* 标题栏主题粉 */
 #define MT_C_OTHER       0x4C5D71     /* 对方气泡：rgb(76,93,113) */
 #define MT_C_MINE        0x4B8ACB     /* 我方气泡 / 发送按钮：rgb(75,138,203) */
@@ -111,7 +90,7 @@ static size_t   s_msg_n;
 /* 对方的名字（照 MomoTalk.html 的示例） */
 #define MT_PEER_NAME "百合园 圣娅"
 
-/* ------------------------------------------------------------------ 页面状态 */
+/* 页面状态 */
 static lv_obj_t *s_scr;        /* 页面 screen */
 static lv_obj_t *s_list;       /* 消息列表（可滚动） */
 static lv_obj_t *s_ta;         /* 输入框 */
@@ -127,7 +106,7 @@ static void mt_push(bool mine, const char *text);
 static void mt_scroll_bottom(void);
 static void mt_ime_hide(void);
 
-/* ------------------------------------------------------------------ 小工具 */
+/* 小工具 */
 
 /* 按 UTF-8 边界拷贝，避免把中文切成半个字（LONG_WRAP 会把半个字画成方框） */
 static void mt_text_copy(char *dst, size_t dst_size, const char *src)
@@ -157,7 +136,7 @@ static void mt_text_copy(char *dst, size_t dst_size, const char *src)
  * 另一头是个尖。这里同样用一个三角形画出来。
  *
  * 贴合的三个要点（少一个就会看到缝或者"扎进圆角里"）：
- *   1. 尖角对象与气泡之间**不留列间距**（brow 的 pad_column = 0），
+ *   1. 尖角对象与气泡之间不留列间距（brow 的 pad_column = 0），
  *      所以竖边就落在气泡的边缘上，不会中间空 1 px；
  *   2. 竖边再往气泡里压 MT_TAIL_OVL，盖掉抗锯齿留下的那圈半透明缝；
  *   3. 三角从对象顶部下沉 MT_TAIL_OFF（= 气泡圆角半径）开始画 ——
@@ -186,12 +165,12 @@ static void mt_tail_draw(lv_event_t *e)
     d.opa   = LV_OPA_COVER;
     d.color = lv_color_hex(left ? MT_C_OTHER : MT_C_MINE);
     if (left) {
-        /* 贴对方气泡的**左**边：竖边在右（压进气泡 MT_TAIL_OVL），尖朝左 */
+        /* 贴对方气泡的左边：竖边在右（压进气泡 MT_TAIL_OVL），尖朝左 */
         d.p[0].x = c.x2 + MT_TAIL_OVL; d.p[0].y = yt;
         d.p[1].x = c.x2 + MT_TAIL_OVL; d.p[1].y = yb + 1;
         d.p[2].x = c.x1;               d.p[2].y = (yt + yb) / 2;
     } else {
-        /* 贴我方气泡的**右**边：竖边在左（压进气泡 MT_TAIL_OVL），尖朝右 */
+        /* 贴我方气泡的右边：竖边在左（压进气泡 MT_TAIL_OVL），尖朝右 */
         d.p[0].x = c.x1 - MT_TAIL_OVL; d.p[0].y = yt;
         d.p[1].x = c.x1 - MT_TAIL_OVL; d.p[1].y = yb + 1;
         d.p[2].x = c.x2;               d.p[2].y = (yt + yb) / 2;
@@ -211,7 +190,7 @@ static lv_obj_t *mt_tail_create(lv_obj_t *parent, bool attach_left)
     return t;
 }
 
-/* ------------------------------------------------------------------ 气泡 */
+/* 气泡 */
 
 static lv_obj_t *mt_bubble_create(lv_obj_t *parent, bool mine, const char *text)
 {
@@ -249,7 +228,7 @@ static lv_obj_t *mt_bubble_create(lv_obj_t *parent, bool mine, const char *text)
     return b;
 }
 
-/* ------------------------------------------------------------------ 一行消息 */
+/* 一行消息 */
 
 static lv_obj_t *mt_row_create(bool mine, const char *text)
 {
@@ -266,7 +245,7 @@ static lv_obj_t *mt_row_create(bool mine, const char *text)
     lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);   /* 同上：让点击落到列表 */
 
     if (mine) {
-        /* 我方：只有气泡 + 右侧尖角，**没有头像**（需求原话） */
+        /* 我方：只有气泡 + 右侧尖角，没有头像（需求原话） */
         lv_obj_t *brow = lv_obj_create(row);
         lv_obj_remove_style_all(brow);
         lv_obj_set_size(brow, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -287,7 +266,7 @@ static lv_obj_t *mt_row_create(bool mine, const char *text)
     lv_obj_set_style_radius(av, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(av, lv_color_hex(0xD9E6F2), LV_PART_MAIN);   /* HTML 的占位底色 */
     lv_obj_set_style_bg_opa(av, LV_OPA_COVER, LV_PART_MAIN);
-    /* ★ 圆形裁切：clip_corner 会把子对象压到圆角里，头像是方的也能显示成圆的 */
+    /* 圆形裁切：clip_corner 会把子对象压到圆角里，头像是方的也能显示成圆的 */
     lv_obj_set_style_clip_corner(av, true, LV_PART_MAIN);
     lv_obj_set_style_pad_all(av, 0, LV_PART_MAIN);
     lv_obj_remove_flag(av, LV_OBJ_FLAG_SCROLLABLE);
@@ -326,25 +305,7 @@ static lv_obj_t *mt_row_create(bool mine, const char *text)
     return row;
 }
 
-/* ------------------------------------------------------------------ 新消息入场动画
- *
- * 需求："新气泡滑入 + 淡入"，120 ms。
- *
- * 只对**新追加**的那一条做（`mt_push`）。进页面重建整个列表（`mt_rebuild`）时不做 ——
- * 40 条一起淡入看着像"页面在闪"，而不是"来了条消息"。
- *
- * 做法：两个并行动画（LVGL 一个动画只驱动一个属性，同 var 不同 exec_cb 可以共存）：
- *   - `translate_y`：+MT_ANIM_RISE px → 0（从下方"升"到位，聊天列表的自然方向）
- *   - `opa`：0 → COVER（容器的不透明度会**带着子对象一起**淡入）
- *
- * ⚠ 三个细节：
- *   1. **先把起始值写死再起动画**：不写的话，从"创建对象"到"动画第一次执行"之间
- *      会有一帧是全不透明的，看起来是"闪一下再淡入"。
- *   2. 结束值就是默认值（0 / COVER），动画跑完不留任何视觉残留。
- *   3. 对象中途被删（换页 / 列表重建）时 LVGL 会自动删掉挂在它身上的动画，不用自己收尾。
- *   想改成"我方从右、对方从左"的横向滑入，把 translate_y 换成 translate_x
- *   并按 mine 给正负号即可。
- */
+/* 仅新消息播放入场动画，重建列表时跳过。 */
 #define MT_ANIM_MS     120
 #define MT_ANIM_RISE   UI_PX_H(10)
 
@@ -430,29 +391,14 @@ static void mt_rebuild(void)
     mt_scroll_bottom();
 }
 
-/* ------------------------------------------------------------------ 输入法
- *
- * 与 app_online 的搜索页同一套（lvgl_pinyin_ime，键盘只建一次、挂在 lv_layer_top）；
- * 差别只有一处：键盘一开就把 screen 的 pad_bottom 顶到键盘高度，
- * flex 自动把输入条抬到键盘正上方 —— 打字时输入框和最新消息都看得见。
- *
- * ★ 2026-10：这个"顶上去"改成**动画**（原来一步到位，观感是"啪"地跳一下）。
- *   动画只改 screen 的 pad_bottom：
- *     - flex 每帧重算 → 消息区逐渐变矮、输入条与最新消息平滑上移；
- *     - 每一帧都把消息列表贴到底（聊天页在键盘弹起时的标准手感：最新一条
- *       始终贴着输入框，而不是被顶出可视区）；
- *     - 收键盘是反向动画，结束后再贴一次底。
- *   为什么不用 LVGL 的 style transition：transition 只在"状态/局部样式属性变化"
- *   时触发，时机和 `lv_obj_update_layout` 不好配合，也不能保证每帧重贴底；
- *   直接 `lv_anim` 改样式属性更直白，快速"开→关"打断也只是删掉旧动画。
- */
+/* 键盘常驻顶层。展开时为输入栏留出键盘高度。 */
 
 /** 动画每帧：改 pad_bottom → 重算布局 → 贴底 */
 static void mt_pad_anim_cb(void *var, int32_t v)
 {
     lv_obj_set_style_pad_bottom((lv_obj_t *)var, v, LV_PART_MAIN);
     /*
-     * ⚠ 必须 `lv_obj_update_layout(s_scr)`（父对象），不能只更新列表：
+     * 必须 `lv_obj_update_layout(s_scr)`（父对象），不能只更新列表：
      *   决定列表高度的是 screen 的 pad/flex，父对象不重排的话滚动上限还是旧的，
      *   贴底就会停在"半中间"（原实现里也专门写了这一条）。
      */
@@ -527,7 +473,7 @@ static void mt_ime_show(void)
         s_ime_box = lv_obj_create(lv_layer_top());
         lv_obj_remove_style_all(s_ime_box);
         /*
-         * ★ 宽度必须给**绝对像素**：组件的按键尺寸是 create() 时按父对象宽度
+         * 宽度必须给绝对像素：组件的按键尺寸是 create() 时按父对象宽度
          *   算一次的（可用宽度 / 12）。给百分比 + 刚建出来的对象还没跑 layout，
          *   lv_obj_get_width() 返回 0 → 组件退化成"按 320 px 算"，键位特别小。
          *   所以先给满屏宽、强制跑一次 layout，再建键盘（同 app_online）。
@@ -553,7 +499,7 @@ static void mt_ime_show(void)
     }
     lv_obj_align(s_ime_box, LV_ALIGN_BOTTOM_MID, 0, -UI_PX_H(2));
     lv_pinyin_ime_attach(s_ime, s_ta);
-    /* ★ 语音输入宿主（WebSocket + 板载麦克风）；必须在 attach 之后，见 voice_service.cc */
+    /* 语音输入宿主（WebSocket + 板载麦克风）；必须在 attach 之后，见 voice_service.cc */
     voice_service_attach_ime(s_ime);
     lv_pinyin_ime_show(s_ime);
     /* 键盘挂在 lv_layer_top 上、只建一次：提到最前，保证它压在页面之上 */
@@ -561,7 +507,7 @@ static void mt_ime_show(void)
     mt_ime_apply_offset(true);
 }
 
-/* ------------------------------------------------------------------ 交互 */
+/* 交互 */
 
 static void mt_send(void)
 {
@@ -614,7 +560,7 @@ static void mt_ta_event(lv_event_t *e)
         mt_ime_show();
     }
     /*
-     * ★ 绝不在 LV_EVENT_DEFOCUSED 里收键盘：点键盘按键会把焦点转到按键对象上，
+     * 绝不在 LV_EVENT_DEFOCUSED 里收键盘：点键盘按键会把焦点转到按键对象上，
      *   输入框随即收到 DEFOCUSED —— 在那儿收键盘就是"按第一个键键盘就没了"
      *   （app_online 踩过这个坑）。收键盘只有两个入口：点消息区 / 离开页面。
      */
@@ -633,7 +579,7 @@ static void mt_close_clicked(lv_event_t *e)
     ui_router_pop();
 }
 
-/* ------------------------------------------------------------------ 页面 */
+/* 页面 */
 
 static lv_obj_t *mt_build_titlebar(lv_obj_t *parent)
 {
@@ -763,7 +709,7 @@ static void mt_on_delete(lv_event_t *e)
     }
     /* 键盘挂在 lv_layer_top 上、不归本页所有：只收起来，不删（下次进页面复用，
      * 删了要重新加载词库，卡一秒）。
-     * ★ 但**必须解绑**：组件只是把 textarea 指针存进 ctx（`ctx->ta`），
+     * 但必须解绑：组件只是把 textarea 指针存进 ctx（`ctx->ta`），
      *   而本页的输入框会随页面销毁 —— 不解绑就留下一个悬垂指针
      *   （同 app_online 那个"添加歌单浮层连续开关 → 渲染崩"的根因，见 ao_overlay.cc）。
      *   这里趁 textarea 还活着解绑（页面 DELETE 回调在子对象被删之前触发）。 */
@@ -830,7 +776,7 @@ static lv_obj_t *page_momotalk(void)
     return scr;
 }
 
-/* ------------------------------------------------------------------ 注册 */
+/* 注册 */
 
 void app_momotalk_register_apps(void)
 {

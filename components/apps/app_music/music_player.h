@@ -1,14 +1,4 @@
-/*
- * music_player.h —— 播放控制状态机（业务层）
- *
- * 搬迁自 app_music.cc 的 196–262（进度记忆）、496–698（起播/换曲/播放暂停）、
- * 1140–1315（播放事件与蓝牙媒体键）、1317–1790（tick 主干）、3527–3577（开机恢复）。
- *
- * ★ 这一层的纪律（拆开后更要守住）：
- *   - 不认识 LVGL：所有绘制都经 music_view_player.h 的接口；
- *   - 事件回调（audio_service 的播放事件）运行在播放器任务上下文，**只置标志**；
- *   - tick 是**开机常驻**的（页面不在也跑），控件指针的空操作由视图负责。
- */
+/* 播放控制状态机（业务层） */
 #pragma once
 
 #include <stdbool.h>
@@ -20,15 +10,13 @@
 extern "C" {
 #endif
 
-/* ---------------------------------------------------------------- 进度记忆/起播 */
+/* 进度记忆/起播 */
 
-/*
- * 进度记忆的唯一出口：**在线流式不记**（实现里判 on_mode && !on_stream_local）。
- */
+/* 进度记忆的唯一出口：在线流式不记（实现里判 on_mode && !on_stream_local）。 */
 void music_player_save_progress(uint32_t pos_ms);
 
 /*
- * 起播一首**本地**曲目：resume_ms > 0 表示"从这里的进度继续"（进度记忆 / 开机续播）。
+ * 起播一首本地曲目：resume_ms > 0 表示"从这里的进度继续"（进度记忆 / 开机续播）。
  * 换曲一律传 0，只有 on_play_pause 重新起播当前曲目、以及开机恢复时才带位置。
  */
 void music_player_start_track_at(int idx, uint32_t resume_ms);
@@ -66,7 +54,7 @@ void music_player_on_view_destroyed(void);
 /* 开机恢复上次的曲目与进度（只摆状态、不出声） */
 void music_player_restore_last_session(void);
 
-/* 打开播放器页（压栈）。**必须在 LVGL 任务上下文调用**。 */
+/* 打开播放器页（压栈）。必须在 LVGL 任务上下文调用。 */
 void music_router_open_player(void);
 
 #ifdef __cplusplus

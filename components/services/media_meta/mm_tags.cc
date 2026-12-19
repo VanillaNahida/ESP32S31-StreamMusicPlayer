@@ -1,22 +1,4 @@
-/*
- * mm_tags.cc —— 读文本标签：标题 / 艺术家 / 专辑 / 作曲家
- *
- * 为什么需要单独一个文件：`storage_service` 的曲库索引只存了**标题与艺术家**
- * （给列表用），在线歌单也只有 `title` / `artist` —— 而播放器页新加的"歌曲信息"
- * 弹窗要显示**专辑**与**作曲家**。这两个字段只能回到文件本身去读。
- *
- * 覆盖范围（够用即可；其它容器返回 ESP_ERR_NOT_SUPPORTED，界面显示 "—"）：
- *   - MP3  ：ID3v2.2/2.3/2.4 的 TIT2|TT2、TPE1|TP1、TALB|TAL、TCOM|TCM
- *   - FLAC ：VORBIS_COMMENT 块（type 4）里的 TITLE / ARTIST / ALBUM / COMPOSER
- *
- * 编码：
- *   - ID3 的文本帧带一个"编码字节"，中文标签常见 UTF-16(BOM) —— 直接复用
- *     `mm_id3_text_to_utf8()`（拼音/歌词那边验证过的同一套转换）。
- *   - VORBIS_COMMENT 按 FLAC 规范**恒为 UTF-8**，直接拷贝（仍做一次合法性检查，
- *     万一遇到非 UTF-8 的野生文件就退回逐字节直拷，总比整段丢掉好）。
- *
- * 线程/资源：只读文件、只写调用方给的缓冲；`FILE*` 用完即关（调用方不用管）。
- */
+/* 读取标题、艺术家和专辑等音频标签。 */
 
 #include "media_meta.h"
 
@@ -33,7 +15,7 @@ static const char *TAG = "media_meta";
 /* 标签值缓冲上限（对齐 media_tags_t 的字段大小） */
 #define TAG_VAL_MAX  128
 
-/* ---------------------------------------------------------------- 小工具 */
+/* 小工具 */
 
 static uint32_t be24(const uint8_t *p)
 {
@@ -74,7 +56,7 @@ static void put_utf8(char *dst, size_t cap, const char *src, size_t len)
     dst[len] = '\0';
 }
 
-/* ---------------------------------------------------------------- MP3 / ID3v2 */
+/* MP3 / ID3v2 */
 
 static void id3_field(const char *id, media_tags_t *out, const char *val)
 {
@@ -156,7 +138,7 @@ static bool tags_from_id3(FILE *f, media_tags_t *out)
     return true;
 }
 
-/* ---------------------------------------------------------------- FLAC */
+/* FLAC */
 
 static void flac_vorbis_key(const char *kv, size_t len, media_tags_t *out)
 {
@@ -245,7 +227,7 @@ static bool tags_from_flac(FILE *f, media_tags_t *out)
     return false;                     /* 没有 VORBIS_COMMENT：没有可读标签 */
 }
 
-/* ---------------------------------------------------------------- 入口 */
+/* 入口 */
 
 esp_err_t media_meta_read_tags(const char *audio_path, media_tags_t *out)
 {

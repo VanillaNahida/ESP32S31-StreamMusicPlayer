@@ -1,13 +1,4 @@
-/*
- * mm_lrc.h —— LRC 歌词解析 / 时间轴索引 / 编码归一化（模块内部接口）
- *
- * 实现见 mm_lrc.cc。对外的 media_meta_* 包装在 media_meta.cc 里（门面），
- * 这里只给组件内部与 host 单测用。
- *
- * 除 esp_err 错误码与 esp_log（诊断）外不依赖 ESP-IDF / 硬件：
- * mm_lrc_parse_utf8 / mm_lrc_bytes_to_utf8 / mm_lrc_utf8_valid / mm_lrc_utf8_put
- * 是纯逻辑，可脱离真机单测（拆分蓝图 §6.3）。
- */
+/* LRC 歌词解析 / 时间轴索引 / 编码归一化（模块内部接口） */
 #pragma once
 
 #include <stdbool.h>

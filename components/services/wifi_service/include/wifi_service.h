@@ -1,12 +1,4 @@
-/*
- * wifi_service.h —— Wi-Fi STA（扫描 / 连接 / 保存 / 忘记）
- *
- * 分层（AGENTS.md 第 6 节）：UI 只认这个头文件，不直接碰 esp_wifi。
- * 所有状态都在这里维护，UI 用 lv_timer 轮询（事件回调在 sys_evt 任务里，
- * 绝不能在里面碰 LVGL）。
- *
- * 保存的网络存自己的 NVS 命名空间（wifi_cfg），最多 5 组，支持忘记。
- */
+/* Wi-Fi STA（扫描 / 连接 / 保存 / 忘记） */
 #pragma once
 
 #include <stdbool.h>
@@ -40,7 +32,7 @@ typedef struct {
 } wifi_ap_t;
 
 /* 幂等；内部会 netif/event/wifi init 并（如果存过）自动连接上次的 AP。
- * 阻塞几百毫秒，**不要**在 LVGL 任务里直接调（main 里放后台任务）。
+ * 阻塞几百毫秒，不要在 LVGL 任务里直接调（main 里放后台任务）。
  * 开关关着时直接返回 ESP_ERR_INVALID_STATE 且不初始化（见 set_enabled）。 */
 esp_err_t wifi_service_init(void);
 bool      wifi_service_is_ready(void);
@@ -66,11 +58,11 @@ bool      wifi_service_time_ready(void);
 /*
  * ---------------------------------------------------------------- 时钟设置
  *
- * 为什么"时钟显秒"这个**纯显示**开关挂在 wifi_service 里：
+ * 为什么"时钟显秒"这个纯显示开关挂在 wifi_service 里：
  *   1) 时间域本来就归它管（SNTP 在这里起、TZ 在这里设）；
  *   2) 分层规则禁止 `ui_core/` 直接读写 NVS —— 只能通过服务层的 API 拿；
- *   3) `ui_core` 与 `app_settings` **都已经依赖**本组件，不用新增依赖。
- * 状态存 NVS（clock_cfg/secs），开机默认**不显秒**（与老固件行为一致）。
+ *   3) `ui_core` 与 `app_settings` 都已经依赖本组件，不用新增依赖。
+ * 状态存 NVS（clock_cfg/secs），开机默认不显秒（与老固件行为一致）。
  */
 
 /* 是否显示秒（首页大时钟 + 状态栏时钟都跟着它） */
@@ -80,7 +72,7 @@ esp_err_t wifi_service_set_clock_show_seconds(bool on);
 /*
  * 手动催一次 NTP 同步（"显示设置"页的按钮）。
  *
- * ⚠ **阻塞**，最长等 timeout_ms（建议 8000）：调用方必须是后台任务，
+ * 阻塞，最长等 timeout_ms（建议 8000）：调用方必须是后台任务，
  *   不能在 LVGL 任务里直接调（会和界面互相等死）。
  * 返回：ESP_OK = 已同步；ESP_ERR_INVALID_STATE = 没联网；ESP_ERR_TIMEOUT = 等超时。
  * 已经同步过时立刻返回 OK，不会真的再等。
@@ -107,7 +99,7 @@ wifi_state_t wifi_service_state(void);
 const char  *wifi_service_conn_ssid(void);   /* 已连接/正在连的 SSID，空串表示无 */
 const char  *wifi_service_ip(void);          /* 已连接时的点分 IP；否则空串 */
 /* 已连接时的信号强度（dBm，负值才是有效值；0 表示未知）。
- * ⚠ 这个值**连上后每 2 s 由服务自己刷新**（wifi_rssi_cb，取 last beacon 的 RSSI），
+ * 这个值连上后每 2 s 由服务自己刷新（wifi_rssi_cb，取 last beacon 的 RSSI），
  *   所以 UI 只要轮询它就能画出"跟着信号变"的格子；别在 UI 侧再调 esp_wifi。 */
 int          wifi_service_rssi(void);
 

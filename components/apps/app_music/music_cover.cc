@@ -1,9 +1,4 @@
-/*
- * music_cover.cc —— 封面解码线程 + 像素/描述符产权
- *
- * 搬迁自 app_music.cc 的 122–144（类型与变量）、1872–1968（线程）、2376–2425（贴图）。
- * 注释原样保留（它们记录了栈溢出、LVGL 图片缓存按指针做键这些坑）。
- */
+/* 封面解码线程 + 像素/描述符产权 */
 #include "music_cover.h"
 
 #include <stdio.h>
@@ -33,23 +28,14 @@ static const char *TAG = "app_music";
 typedef struct {
     int  idx;
     bool from_mem;                  /* true = data/len 是内存里的图片字节（在线歌曲） */
-    uint8_t *data;                  /* from_mem 时有效：本请求**独占**，用完 free */
+    uint8_t *data;                  /* from_mem 时有效：本请求独占，用完 free */
     size_t   len;
     char path[STORAGE_PATH_MAX];    /* from_mem=false：本地歌曲音频路径 */
 } cover_req_t;
 
 static void cover_task(void *arg);   /* 前向声明：cover_kick 在它上面 */
 
-/*
- * 屏上这张封面属于哪首（-1 = 没有）—— 只有 `music_cover_place()` 会写。
- *
- * 为什么需要它（2026-10 用户报"加载的时候点播放按钮，歌曲封面可能会丢失"）：
- * 起播一首时会先 `cover_show(NULL,0,0)` 把屏上封面释放掉、再重新请求解码。而
- * **同一首重起播**（在线地址过期重连、加载中点了播放导致重来一次）也走这条路径，
- * 于是封面被白白丢掉；更糟的是在线封面的字节缓冲 `on_cover_data` 是**一次性消费**的
- * （起播时已拷走/释放），重来一次就再也拿不到图片 → 封面**永久为空**。
- * 有了这个下标，起播时就能判断"屏上这张就是目标曲目" → 原地留着，不动它。
- */
+/* 仅 music_cover_place 更新当前封面所属曲目，-1 表示无封面。 */
 static int s_disp_idx = -1;
 
 /* 起播 `idx` 时问一句：需要重新解码封面吗？（false = 屏上那张就是它，别动） */
@@ -130,7 +116,7 @@ void music_cover_kick(void)
     req->idx = idx;
     if (st->on_mode) {
         /* 在线歌曲：封面字节已经在 PSRAM 里（不落 SD）。
-         * 把缓冲**转移**给请求：请求独占、解码线程用完释放，
+         * 把缓冲转移给请求：请求独占、解码线程用完释放，
          * 之后切换任何歌曲都不会再碰它。 */
         if (!st->on_cover_data) {
             free(req);              /* 没抓到封面：不排队解码（占位图兜底） */
@@ -143,7 +129,7 @@ void music_cover_kick(void)
         st->on_cover_len  = 0;
     } else {
         /* 本地歌曲：从音频文件里取内嵌封面。
-         * 把路径**拷进请求结构**再交给工作线程：线程只认这块内存，
+         * 把路径拷进请求结构再交给工作线程：线程只认这块内存，
          * 不再去读 storage_service 的曲目表（扫描任务可能正在重建它） */
         const track_t *t = storage_service_track((size_t)idx);
         if (!t) {
@@ -166,9 +152,9 @@ void music_cover_kick(void)
 
 /*
  * 封面解码任务：只读文件（本地）/ 解内存缓冲（在线）+ 解 JPEG/PNG + 写全局标志，
- * **绝不碰 LVGL**。结果由 tick（LVGL 任务）搬到对象上。
+ * 绝不碰 LVGL。结果由 tick（LVGL 任务）搬到对象上。
  *
- * ★ 发布顺序不可改：先写像素/宽高/下标 → 再置 ready → **最后**清 busy。
+ * 发布顺序不可改：先写像素/宽高/下标 → 再置 ready → 最后清 busy。
  *   反过来 tick 会读到"ready 已置、像素还没写"的中间态。
  */
 static void cover_task(void *arg)
@@ -190,7 +176,7 @@ static void cover_task(void *arg)
         px = NULL;
     }
     /*
-     * 主题色：**在像素刚刚就绪时算**（同一块 RGB565，PSRAM 里现成的）。
+     * 主题色：在像素刚刚就绪时算（同一块 RGB565，PSRAM 里现成的）。
      * 放在这里而不是 LVGL 侧，是因为逐像素统计有几百微秒级开销，
      * 解码线程里做完全不影响出声；放在 cover_ready 之前写，
      * UI 贴新封面时就拿到配套的主题色，不会先亮一下旧颜色。

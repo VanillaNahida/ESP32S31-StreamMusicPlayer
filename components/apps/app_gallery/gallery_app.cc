@@ -1,20 +1,4 @@
-/*
- * gallery_app.cc —— 图库 App：页面骨架 + 列表状态 + 注册到桌面
- *
- * 需求（2026-10 用户）：
- *   "添加图片浏览功能，主界面添加"图库"APP，点开后可浏览存储卡的常见图片格式
- *    （jpg/jpeg/png/gif），支持双指放大缩小双击放大/还原，支持左右滑动切换图片，
- *    支持右上角信息图标查看图片详细信息（分辨率，大小，格式，修改日期）"
- *
- * 分工（见 gallery_internal.h）：
- *   gallery_scan.cc    扫卡（工作线程，不在 LVGL 里做 SD IO）
- *   gallery_decode.cc  解码（工作线程，core 0）
- *   本文件             页面骨架、当前索引、50 ms 轮询把解码结果贴上去、翻页
- *   gallery_view.cc    查看器与手势
- *
- * ⚠ 扫描与解码**都不在 LVGL 任务里**：一张 4000x3000 的 JPEG 软解几百毫秒，
- *   600 张图的目录扫一遍也要几百毫秒，放 LVGL 里就是"整屏卡住"。
- */
+/* 图库入口，管理扫描、缩略图和浏览页。 */
 #include "app_gallery.h"
 
 #include <stdio.h>
@@ -64,7 +48,7 @@ static char s_pending_open[GAL_PATH_MAX];
 /* 扫描进度提示用（只在数字变化时改标签，见 poll_cb） */
 static int s_hint_found = -1;
 
-/* ------------------------------------------------------------------ 扫描线程 */
+/* 扫描线程 */
 
 static void scan_task(void *arg)
 {
@@ -104,7 +88,7 @@ static void scan_start(bool force)
     }
 }
 
-/* ------------------------------------------------------------------ 显示第 idx 张 */
+/* 显示第 idx 张 */
 
 static void caption_update(void)
 {
@@ -173,7 +157,7 @@ static void on_page(int dir, void *user)
     show_index(next);
 }
 
-/* ------------------------------------------------------------------ 全屏看图 */
+/* 全屏看图 */
 
 /*
  * 单击图像在"全屏看图"与"普通视图"之间切换（用户 2026-10 要求：
@@ -181,9 +165,9 @@ static void on_page(int dir, void *user)
  *
  * 全屏 = 收起状态栏 + 页面标题 + ⓘ + 底部文件名条 + 全局返回钮，
  *        并把查看器从"标题栏以下"撑到整个屏幕（含状态栏那一条）。
- * 左右箭头**保留** —— 那是唯一的翻页入口，收起来就没法看下一张了。
+ * 左右箭头保留 —— 那是唯一的翻页入口，收起来就没法看下一张了。
  *
- * ⚠ 退出页面时**必须**恢复：状态栏与返回钮是全局的，藏了不还就是整个系统没了。
+ * 退出页面时必须恢复：状态栏与返回钮是全局的，藏了不还就是整个系统没了。
  */
 static void immersive_set(bool on)
 {
@@ -205,7 +189,7 @@ static void immersive_set(bool on)
     }
 
     /*
-     * 铺满的实现是**临时把 screen 的 padding 清零**，而不是给 body 算绝对坐标 ——
+     * 铺满的实现是临时把 screen 的 padding 清零，而不是给 body 算绝对坐标 ——
      * body 平时是"100% 宽 + 底部对齐"，它的 x 其实等于 pad_left(8)、宽等于
      * UI_W-16；直接 set_pos(0,0) 只在"没有 padding"时才对，且 align 的锚点
      * 仍留在 BOTTOM_MID，父容器一改尺寸就又飞回去。
@@ -234,7 +218,7 @@ static void immersive_set(bool on)
     ui_back_button_suppress(on);
 }
 
-/* ------------------------------------------------------------------ 轮询 */
+/* 轮询 */
 
 static void poll_cb(lv_timer_t *t)
 {
@@ -250,7 +234,7 @@ static void poll_cb(lv_timer_t *t)
 
     if (s_scan_busy && !s_scan_done) {
         /*
-         * 扫描期间**把进度显示出来**：扫大卡时原来是屏幕一动不动的一行"正在扫描…"，
+         * 扫描期间把进度显示出来：扫大卡时原来是屏幕一动不动的一行"正在扫描…"，
          * 体感像卡死；现在数字在涨，用户知道它活着。
          * 只在数量变化时改标签（LVGL 标签订正 + 重排不是免费的，50 ms 一次不该白花）。
          */
@@ -330,7 +314,7 @@ static void poll_cb(lv_timer_t *t)
     }
 }
 
-/* ------------------------------------------------------------------ 页面 */
+/* 页面 */
 
 /* 右上角 ⓘ：圆形按钮 + 文字 i（项目不用 emoji，也懒得为这一个图标烘位图） */
 static void info_btn_cb(lv_event_t *e)
@@ -347,7 +331,7 @@ static void on_scr_deleted(lv_event_t *e)
         s_poll = NULL;
     }
     /*
-     * ⚠ 全屏状态下离开页面（点返回 / 边缘返回手势）：状态栏和返回钮是**全局**的，
+     * 全屏状态下离开页面（点返回 / 边缘返回手势）：状态栏和返回钮是全局的，
      *   不还回去整个系统就少一条状态栏、少一个返回键。所以先无条件恢复，再销毁。
      */
     if (s_immersive) {
@@ -420,7 +404,7 @@ lv_obj_t *gallery_page_build(void)
 
     if (s_items && s_count > 0) {
         /*
-         * 列表已经扫过了（同一个页面反复进出走这里）：直接显示，**不要再置 false** ——
+         * 列表已经扫过了（同一个页面反复进出走这里）：直接显示，不要再置 false ——
          * 以前这里无条件 s_list_ready = false，而 scan_start(false) 看到 s_items 非空
          * 就提前返回，于是永远等不到"扫完"，第二次进图库会一直停在"正在扫描…"。
          */
@@ -439,7 +423,7 @@ lv_obj_t *gallery_page_build(void)
     return scr;
 }
 
-/* ------------------------------------------------------------------ 对外 */
+/* 对外 */
 
 void gallery_open_path(const char *path)
 {
@@ -452,7 +436,7 @@ void gallery_open_path(const char *path)
     ui_router_push(&page);
 }
 
-/* ------------------------------------------------------------------ 注册 */
+/* 注册 */
 
 void app_gallery_register(void)
 {

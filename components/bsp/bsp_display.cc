@@ -1,9 +1,4 @@
-/*
- * bsp_display.cc —— RGB LCD + GT1151 触摸，经 esp_lvgl_adapter 接入 LVGL
- *
- * 时序、面板参数、framebuffer（PSRAM）与触摸配置全部由 esp_board_manager 的
- * esp32_s31_korvo_1 板级配置提供，本文件不写任何 LCD 寄存器序列。
- */
+/* RGB LCD + GT1151 触摸，经 esp_lvgl_adapter 接入 LVGL */
 #include "bsp.h"
 #include "bsp_internal.h"
 #include "bsp_pinmap.h"
@@ -30,10 +25,10 @@ static esp_lv_adapter_rotation_t lcd_rotation(const dev_display_lcd_config_t *c)
 /*
  * 由 framebuffer 数量推导 tear-avoid 模式。
  *
- * ⚠ 2026-10 试过把板级 num_fbs 从 1 改成 2（想消撕裂）+ pclk 18→27 MHz（想提帧率），
+ * 2026-10 试过把板级 num_fbs 从 1 改成 2（想消撕裂）+ pclk 18→27 MHz（想提帧率），
  *   结果：启动日志刷满 `E lcd.rgb: LCD underrun`，紧接着 Wi-Fi `init nvs: failed,
  *   ret=101`(NO_MEM)、蓝牙控制器 `orca_ems_env_init malloc pool failed` 并在错误路径
- *   里 panic（`r_olc_deinit`）。**两条都已回退**（见 gen_board_device_config.c 里的说明）。
+ *   里 panic（`r_olc_deinit`）。两条都已回退（见 gen_board_device_config.c 里的说明）。
  *   要再动这个方向，必须先量启动期的 `heap_caps_get_free_size(MALLOC_CAP_INTERNAL)`
  *   与面板 underrun 计数 —— main.cc 里已经打了 heap 遥测。
  */
@@ -73,41 +68,11 @@ esp_err_t bsp_display_register_lvgl(lv_display_t **out_disp)
         lcd_rotation(lcd_cfg));
     disp_cfg.tear_avoid_mode = lcd_tear_mode(lcd_cfg->sub_cfg.rgb.panel_config.num_fbs);
 
-    /*
-     * 绘制缓冲 = 整屏一行不拆，一次 flush 交完整帧。
-     *
-     * 2026-12 改：原来是 120 行（192 KB），全屏重绘（控制中心/页面切换）一帧被
-     * 拆成 4 次 flush。问题不在 flush 调用本身，而在 IDF 的 RGB 面板驱动
-     * （esp_lcd_panel_rgb.c 的 rgb_panel_draw_bitmap）：每次 draw_bitmap 都用 CPU
-     * 把绘制缓冲拷进 PSRAM framebuffer，然后对**整个 framebuffer**做一次
-     * `esp_cache_msync`（`bytes_to_flush = v_res * bytes_per_line`，与本次区域无关）。
-     * 4 次 flush 就是 4 × 768 KB 的 cache 回写，全屏动画的 PSRAM 带宽基本被它吃满。
-     *
-     * 改成整屏（lcd_height 行 × 800 × 2 B = 768 KB）后：
-     *   - 一帧只 flush 1 次，只有 1 次全 framebuffer cache 回写；
-     *   - 拷贝变成一次连续的大块 PSRAM→PSRAM，比 4 次 192 KB 更省固定开销。
-     * 代价是 768 KB PSRAM（16 MB，不紧张）；内部 RAM 不占。
-     * 想省内存可先回退到 240 行（384 KB，一帧 2 次 flush），别再低于 120。
-     */
+    /* 全屏绘制缓冲放在 PSRAM，减少分段刷新和缓存回写。 */
     disp_cfg.profile.buffer_height = lcd_cfg->lcd_height;
     disp_cfg.profile.use_psram     = true;
 
-    /*
-     * 打开 PPA（Pixel Processing Accelerator，带 2D-DMA）硬件加速。
-     *
-     * ESP32-S31 有 PPA（SOC_PPA_SUPPORTED / SOC_DMA2D_SUPPORTED 均为 1），
-     * esp_lvgl_adapter 明确把 esp32s31 列为 PPA 目标平台：置位后它会为 RGB565
-     * 目标注册自定义 blend/fill 处理器，把**填充与 alpha 混合**从 CPU 挪到 PPA，
-     * CPU 只做几何与命令解析（官方说明：显著降低 CPU 占用，FPS 提升不明显）。
-     *
-     * 三个前提都已满足，改动时注意别破坏：
-     *   1) LV_DRAW_SW_DRAW_UNIT_CNT 必须为 1（sdkconfig.defaults 已锁定）；
-     *   2) 绘制缓冲要按 cache line 对齐 —— 适配器用
-     *      esp_cache_get_alignment(MALLOC_CAP_SPIRAM) 分配，本就满足；
-     *      万一不满足，PPA 处理器会自己退回软件路径，不会画错；
-     *   3) 面板 framebuffer 数量仍是板级配置的 1（PPA 只加速"绘制"这一段，
-     *      不改变 LCD 外设的 RGB 连续扫描通路 —— 那条路本来就是 DMA）。
-     */
+    /* PPA 加速绘制，面板仍通过 DMA 扫描帧缓冲。 */
     disp_cfg.profile.enable_ppa_accel = true;
 
     ESP_LOGI(TAG, "display %ux%u rotation=%d tear=%d fb_num=%u ppa=%d",

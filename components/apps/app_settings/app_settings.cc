@@ -1,5 +1,5 @@
 /*
- * 原 app_settings.cc 文件头（**逐字保留**，拆分后这些规矩仍然有效）：
+ * 原 app_settings.cc 文件头（逐字保留，拆分后这些规矩仍然有效）：
  *
  * app_settings.cc —— 设置页：Wi-Fi / 蓝牙 / 声音与输出 / 显示 / 存储 / 关于
  *
@@ -10,27 +10,11 @@
  *
  * 规矩：
  *   - 服务（wifi_service / bt_service）只在后台任务里初始化，UI 用 lv_timer
- *     轮询状态；**绝不在事件回调里碰 LVGL**
+ *     轮询状态；绝不在事件回调里碰 LVGL
  *   - 列表只在数据"签名"变化时重建，避免每 500 ms 重铺控件
  */
 
-/*
- * 本文件**只剩外壳**：把"设置"注册进桌面，并提供"从别处跳到蓝牙子页"的入口。
- * 页面实现按职责拆到同目录的 as_*.cc（见 docs/refactor/06_app_settings.md §6）：
- *
- *   as_widgets.cc       通用控件工厂（screen / row / 药丸按钮 / 行参数副本 / label 防抖）
- *   as_fmt.cc           **纯逻辑**格式化（KB / 字节；不依赖 LVGL，可 host 单测）
- *   as_page_shell.cc    二级页外壳 + 子页描述符 + 跳转
- *   as_radio.cc         无线总开关（Wi-Fi / 蓝牙）：跨任务面全在这里
- *   as_page_main.cc     一级页：设置列表（摘要 + tick）
- *   as_page_wifi.cc     Wi-Fi 子页 + 密码输入浮层
- *   as_page_bt.cc       蓝牙子页
- *   as_page_output.cc   声音与输出子页（输出选择 + 音量）
- *   as_page_storage.cc  存储子页（容量卡 / 占用条 / 热插拔重画）
- *   as_page_about.cc    关于本机 + 芯片温度传感器
- *
- * 所有 LVGL 调用都在 LVGL 任务上下文（页面构建 / 事件回调 / lv_timer）。
- */
+/* 设置入口负责注册和页面导航。 */
 #include "app_settings.h"
 
 #include "esp_log.h"
@@ -43,7 +27,7 @@
 
 static const char *TAG = "app_settings";
 
-/* ================================================================== 注册 */
+/* 注册 */
 
 /*
  * 从别处（音乐页长按输出设备）直接跳到"设置的蓝牙页"。

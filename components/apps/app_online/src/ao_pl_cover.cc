@@ -1,12 +1,4 @@
-/*
- * ao_pl_cover.cc —— 歌单详情左卡片的封面：工作线程抓取/解码 + PSRAM 单槽缓存
- *
- * 线程与产权（照 app_music/music_cover.cc 的老规矩，别改）：
- *   - 只有工作线程写 "out_*" 那组槽位，发布顺序 **先像素/宽高/id，再置 ready，
- *     最后清 busy** —— 反过来 LVGL 任务会读到"ready 已置、像素还没写"的中间态。
- *   - 只有 LVGL 任务释放 s_px / s_dsc（贴图的前提是先摘掉 lv_image 的 src）。
- *   - 请求结构里的 online_song_t 是**拷贝**：工作线程不读调用方（页面/模型）的内存。
- */
+/* 歌单详情左卡片的封面：工作线程抓取/解码 + PSRAM 单槽缓存 */
 #include "ao_pl_cover.h"
 
 #include <stdlib.h>

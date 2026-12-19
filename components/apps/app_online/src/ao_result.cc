@@ -1,13 +1,4 @@
-/*
- * ao_result.cc —— 结果分发（on_result）+ 200 ms 轮询（poll_cb）
- *
- * 这是"工作线程 → 界面"的**唯一出口**，所有跨任务结果都在这里落地。
- * 本文件只做"分派 + 调各页的重建"，具体状态迁移在 ao_model.cc，具体绘制在
- * ao_page_*.cc —— 别把画界面的代码搬进来。
- *
- * ★ 取结果的顺序（见 ao_work.h）：ao_work_take() 一次性把整份负载拷到本地、并清掉
- *   槽位，之后本文件只用本地副本。**绝不能**在分派过程中再去读 s_res_*。
- */
+/* 结果分发（on_result）+ 200 ms 轮询（poll_cb） */
 #include "ao_result.h"
 
 #include "online_service.h"
@@ -40,7 +31,7 @@ void ao_result_poll_stop(void)
 
 /*
  * 结果分发：按 kind 走 12 条分支（含二维码 800/801/802/803 状态机、账号页懒加载分页）。
- * ⚠ 每个分支里的重建/Toast 顺序与拆分前逐字一致 —— 顺序变了会出现"先看到别人的歌单
+ * 每个分支里的重建/Toast 顺序与拆分前逐字一致 —— 顺序变了会出现"先看到别人的歌单
  *   再被刷掉"这类一闪而过的错画面。
  */
 static void on_result(void)
@@ -55,7 +46,7 @@ static void on_result(void)
     const esp_err_t err = res.err;
     online_song_t *songs = res.songs;
     const size_t count = res.count;
-    /* OREQ_ACCT_SONGS 的分页信息：和 songs/msg 一样，**发布标志一清就先取到本地**，
+    /* OREQ_ACCT_SONGS 的分页信息：和 songs/msg 一样，发布标志一清就先取到本地，
      * 免得后面被下一份结果的同名字段（工作线程会重写）串味 */
     const int page_off  = res.off;
     const int page_want = res.want;
@@ -110,12 +101,12 @@ static void on_result(void)
         ao_srch_rebuild();
         break;
     case OREQ_REMOVE:
-        /* 只重画页面：**绝不能**在这里 free(s_songs) —— 播放器可能正在放它，
+        /* 只重画页面：绝不能在这里 free(s_songs) —— 播放器可能正在放它，
          * 等下一次 ao_queue_install 把它挪进 s_stale 再释放（那才是安全时机）。 */
         ao_pl_rebuild();
         break;
 
-    /* ---------------- 网易云扫码登录（状态机：801 待扫码 / 802 待确认 / 803 成功 / 800 失效） */
+    /* 网易云扫码登录（状态机：801 待扫码 / 802 待确认 / 803 成功 / 800 失效） */
     case OREQ_QR_KEY:
         if (err != ESP_OK || !res.img) {
             free(res.img);
@@ -167,7 +158,7 @@ static void on_result(void)
         ao_acct_pls_after_account(err == ESP_OK, lv_tick_get());
         break;
 
-    /* ---------------- 第 0 页「我的歌单」：账号歌单 / 每日推荐 ---------------- */
+    /* 第 0 页「我的歌单」：账号歌单 / 每日推荐 */
     case OREQ_ACCT_PLS:
         ao_acct_pls_result(err, res.pls, res.pls_n, lv_tick_get());
         /* QQ 的昵称只有抓歌单时才看得到（歌单里的 creator.nick），
@@ -178,7 +169,7 @@ static void on_result(void)
         break;
     case OREQ_ACCT_SONGS: {
         /*
-         * **懒加载的一页**：把这一页追加到 s_songs 的已载入末尾（必须连续）。
+         * 懒加载的一页：把这一页追加到 s_songs 的已载入末尾（必须连续）。
          * 注意这是"追加"而不是"安装" —— 缓冲是 ao_lazy_begin() 一次性分配好的，
          * 指针从头到尾不变，所以播放器那边的队列指针一直有效。
          */
@@ -236,7 +227,7 @@ static void on_result(void)
         /*
          * 收藏到歌单（QQ：dirid 来自账号歌单列表；"我喜欢" 是 201）。
          * msg 是工作线程从服务端 data.already 翻出来的结论：
-         *   "already" → 目标歌单里本来就有（**没有重复写入**）
+         *   "already" → 目标歌单里本来就有（没有重复写入）
          *   "added"   → 真加进去了
          */
         if (err == ESP_OK) {

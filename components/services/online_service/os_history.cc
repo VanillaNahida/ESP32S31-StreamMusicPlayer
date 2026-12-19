@@ -1,12 +1,4 @@
-/*
- * os_history.cc —— 搜索历史（NVS 持久化，新的在最前，同一关键词去重提前）
- *
- * 逐字搬自原 online_service.cc：
- *   nvs_load_history     1913–1935
- *   nvs_save_history     1937–1955
- *   hist_move_to_front   1958–1969
- *   online_history_count/at/add/remove/clear 1971–2027
- */
+/* 搜索历史（NVS 持久化，新的在最前，同一关键词去重提前） */
 #include "internal/os_history.h"
 
 #include <stdio.h>

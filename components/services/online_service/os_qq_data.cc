@@ -1,27 +1,4 @@
-/*
- * os_qq_data.cc —— QQ 音乐的业务接口：扫码登录 / 账号歌单 / 歌单曲目 / 我喜欢 /
- *                  搜索 / 取流 / 歌词 / 收藏
- *
- * 端点（全部挂在服务端 /qq 下，见 docs/qq-provider.md §4；本模块只做 GET/POST + 解析）：
- *
- *   登录   GET  /qq/login/qrcode/qq                    → data.data(base64 PNG) / identifier
- *          GET  /qq/login/qrcode/qq/status?identifier=  → data.event / data.credential
- *   歌单   GET  /qq/user/{musicid}/created_songlists    → data.playlists[]（自建）
- *          GET  /qq/user/{euin}/fav/songlists?page&num  → data.playlists[]（收藏）
- *          GET  /qq/songlist/{id}/detail?page&num       → data.songs[] / total / hasmore
- *   喜欢   GET  /qq/user/{euin}/fav/songs?page&num      → data.songs[]（dirid=201）
- *          POST /qq/songlist/add_songs|del_songs?dirid&song_id&song_type
- *   搜索   GET  /qq/search/general_search?keyword&num   → data.song.items[]
- *   取流   GET  /qq/song/{mid}/play_url                 → data.url（服务端已拼好 CDN）
- *   歌词   GET  /qq/song/{mid}/lyric                   → data.lyric（纯 LRC）
- *
- * ★ 分页口径：上游一页给 song_num 首（默认只有 10，这里显式要 100）。
- *   对外的 offset **必须是 ONLINE_QQ_PAGE_SONGS(100) 的倍数** —— app_online 的懒加载
- *   游标天然满足（每次按 100 的整数倍追加）；不满足就直接报参数错，
- *   绝不在 16 KB 工作线程栈上摆一个 100 首的临时数组（那会直接爆栈）。
- *
- * ★ 与网易云一样，这里全是**同步阻塞**调用，只能跑在工作线程里。
- */
+/* QQ 音乐数据请求和结果解析。 */
 #include "internal/os_qq.h"
 
 #include <stdio.h>
@@ -60,7 +37,7 @@ static cJSON *qq_parse(const char *js)
     return root;
 }
 
-/* ---------------------------------------------------------------- 扫码登录 */
+/* 扫码登录 */
 
 esp_err_t online_qq_qr_create(char *identifier, size_t id_cap, uint8_t **png, size_t *png_len)
 {
@@ -111,7 +88,7 @@ esp_err_t online_qq_qr_create(char *identifier, size_t id_cap, uint8_t **png, si
     }
 
     /*
-     * ★★ base64 必须**先拷出来，再 cJSON_Delete(root)**（2026-11 真机踩过）：
+     * base64 必须先拷出来，再 cJSON_Delete(root)（2026-11 真机踩过）：
      *    valuestring 的内存归 cJSON 所有，root 一删就释放了；继续拿那个指针去解码
      *    读到的是已释放内存 —— 现场日志是
      *        W (45358) qq: qr: base64 解码失败 (-0x002c)
@@ -192,7 +169,7 @@ esp_err_t online_qq_qr_poll(const char *identifier, int *out_event)
     }
     if (event == QQ_QR_DONE) {
         /* 登录成功：data.credential 是 SDK 的 Credential 对象（snake_case）。
-         * ★ 先落盘 —— 掉电/重启后不用重新扫码。 */
+         * 先落盘 —— 掉电/重启后不用重新扫码。 */
         const cJSON *cred = cJSON_GetObjectItemCaseSensitive(data, "credential");
         if (cJSON_IsObject(cred)) {
             char *txt = cJSON_PrintUnformatted(cred);
@@ -207,7 +184,7 @@ esp_err_t online_qq_qr_poll(const char *identifier, int *out_event)
             ESP_LOGW(TAG, "qr: event=0 但响应里没有 credential");
         }
         /*
-         * 昵称由**服务端**查好一起返回（/user/{euin}/homepage 的 base_info.name，
+         * 昵称由服务端查好一起返回（/user/{euin}/homepage 的 base_info.name，
          * 见 ncm-api 的 qrcodeStatus）；设备端只负责存下来显示。
          */
         const cJSON *nick = data ? cJSON_GetObjectItemCaseSensitive(data, "nickname") : NULL;
@@ -235,7 +212,7 @@ esp_err_t online_qq_logout(void)
     return ESP_OK;
 }
 
-/* ---------------------------------------------------------------- 账号歌单 */
+/* 账号歌单 */
 
 static bool fill_playlist(const cJSON *it, online_acct_playlist_t *d, bool self_created)
 {
@@ -271,7 +248,7 @@ static bool fill_playlist(const cJSON *it, online_acct_playlist_t *d, bool self_
     }
     d->self_created = self_created;
     /*
-     * ⚠ created_songlists 里**也**包含「我喜欢」（dirid=201，实测 719 首）：
+     * created_songlists 里也包含「我喜欢」（dirid=201，实测 719 首）：
      *   它在界面上由我们统一插到第一个（见本文件 online_qq_account_playlists），
      *   这里过滤掉，避免同一个收藏夹出现两行。
      */
@@ -420,12 +397,12 @@ esp_err_t online_qq_account_playlists(online_acct_playlist_t *out, size_t max, s
     return cnt ? ESP_OK : last;
 }
 
-/* ---------------------------------------------------------------- 歌单曲目 / 我喜欢 */
+/* 歌单曲目 / 我喜欢 */
 
 /*
  * 拉一页 songs[] 直接填进 out[got..]。
  * 返回这一页填了多少首；*out_total / *out_more 是上游的总数与"还有更多"。
- * ⚠ 不建临时数组：100 首 online_song_t 约 120 KB，栈上放不下（工作线程 16 KB）。
+ * 不建临时数组：100 首 online_song_t 约 120 KB，栈上放不下（工作线程 16 KB）。
  */
 static size_t fetch_song_page(const char *path, online_song_t *out, size_t max,
                               int *out_total, bool *out_more)
@@ -673,16 +650,16 @@ bool online_qq_liked_has(const uint64_t *ids, size_t n, const char *song_id)
     return false;
 }
 
-/* ---------------------------------------------------------------- 喜欢 / 收藏到歌单 */
+/* 喜欢 / 收藏到歌单 */
 
 /*
  * 往 dirid 加（add=true）/ 删一首歌。
  *
- * ★ 加歌时服务端会先查目标歌单里有没有这首歌（"是不是已经收藏过"），命中就不写；
+ * 加歌时服务端会先查目标歌单里有没有这首歌（"是不是已经收藏过"），命中就不写；
  *   响应里的 data.already 就是那个答案。查目标歌单要用 playlist_id（dissid），
  *   没有就跳过检查（服务端返回 checked=false，我们只能按"加成功"报）。
  *
- * ★ 红心（online_qq_like）带 check=0：播放器已经知道状态了，没必要为一次点赞
+ * 红心（online_qq_like）带 check=0：播放器已经知道状态了，没必要为一次点赞
  *   多翻十几页歌单（那会让红心亮起来慢一两秒）。
  */
 static esp_err_t song_edit(const char *dirid, const char *song_id, bool add,
@@ -765,7 +742,7 @@ esp_err_t online_qq_song_del(const char *dirid, const char *song_id)
     return song_edit(dirid, song_id, false, NULL, false, NULL);
 }
 
-/* ---------------------------------------------------------------- 每日30首 / 私人雷达 */
+/* 每日30首 / 私人雷达 */
 
 /*
  * 两种推荐都是"服务端拼好的 30 首"，响应形如
@@ -815,7 +792,7 @@ esp_err_t online_qq_radar_songs(online_song_t *out, size_t max, size_t *out_n)
     return qq_feed("/qq/recommend/radar", out, max, out_n);
 }
 
-/* ---------------------------------------------------------------- 搜索 */
+/* 搜索 */
 
 esp_err_t online_qq_search(const char *keyword, online_song_t **out, size_t *count, size_t max)
 {
@@ -878,14 +855,14 @@ esp_err_t online_qq_search(const char *keyword, online_song_t **out, size_t *cou
     return ESP_OK;
 }
 
-/* ---------------------------------------------------------------- 取流 / 歌词 */
+/* 取流 / 歌词 */
 
 /*
- * QQ 的**试听音源**（上游 RS02，约 30~60 秒，无权限的歌只给这一档）。
+ * QQ 的试听音源（上游 RS02，约 30~60 秒，无权限的歌只给这一档）。
  *
  * 服务端 play_url 的 file_type 是 QQMusicApi 的枚举下标；实测（2026-11 线上）：
  *   13 = MP3_128（默认）、12 = MP3_320、11 = OGG_96、15 = ACC_96、
- *   **30 = TRY（试听）** —— 对需要会员的歌，只有 30 能拿到 purl。
+ *   30 = TRY（试听） —— 对需要会员的歌，只有 30 能拿到 purl。
  * 拿不到的是 result=104003（无权限）。
  */
 #define QQ_FILE_TYPE_TRY   30
@@ -915,10 +892,10 @@ esp_err_t online_qq_song_url(const online_song_t *song, char *out, size_t cap,
      * 两档取流：
      *   ① 正常音质（服务端默认 MP3_128）—— 免费歌 / 会员账号能直接拿到整首；
      *   ② 试听（file_type=30）—— 上游对"无权限"的歌只给这一档，
-     *      拿到的是 30~60 秒片段；不试这一档的话，VIP 歌在非会员账号上就是**完全放不了**
+     *      拿到的是 30~60 秒片段；不试这一档的话，VIP 歌在非会员账号上就是完全放不了
      *      （2026-11 线上实测：13/12/11/15 全部 104003，只有 30 有 purl）。
      *
-     * ⚠ 试听片段的时长不能按元数据给（那是整首长度，会把进度条和 seek 全带偏），
+     * 试听片段的时长不能按元数据给（那是整首长度，会把进度条和 seek 全带偏），
      *   所以 trial 时 out_dur_ms 留 0（播放器显示 --:--，按流实际长度走）。
      */
     static const int ladder[] = { -1, QQ_FILE_TYPE_TRY };   /* -1 = 用服务端默认音质 */

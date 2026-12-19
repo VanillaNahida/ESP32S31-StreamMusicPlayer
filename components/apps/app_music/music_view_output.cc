@@ -1,9 +1,4 @@
-/*
- * music_view_output.cc —— 输出设备按钮 / 选择弹窗 / 音量键
- *
- * 搬迁自 app_music.cc 的 700–705、919–1137（含 1126–1137 的按钮图标同步）。
- * 注释原样保留：弹窗必须挂 lv_layer_top、必须异步删、短按必须用 SHORT_CLICKED。
- */
+/* 输出设备按钮 / 选择弹窗 / 音量键 */
 #include "music_view_output.h"
 
 #include <stdio.h>
@@ -44,7 +39,7 @@ void music_view_output_on_volume(lv_event_t *e)
  * 输出设备按钮的图标配色（2026-11 用户：按钮图标改用指定的 SVG）。
  *
  * 图标本身固定是 assets/icons/out_device.svg（烘成 ui_icons.h 的 out_device，
- * 白色位图），**当前是哪路输出靠颜色区分** —— 既满足"图标用这个 SVG"，
+ * 白色位图），当前是哪路输出靠颜色区分 —— 既满足"图标用这个 SVG"，
  * 又不丢"一眼看出走的是扬声器 / 蓝牙 / USB / 静音"的信息：
  *   板载扬声器 白（默认态）
  *   蓝牙       状态栏那支蓝（UI_COLOR_STATUS_BT_LINK 同一档）
@@ -73,12 +68,7 @@ static const char *out_name_of(audio_out_t o)
          */
         static char bt_desc[BT_NAME_MAX + 32];
         const char *nm = bt_service_peer_name();
-        /*
-         * ★ 只认**已连接**（2026-10 用户报"配对了但没连接，还是显示已连接 XX"）：
-         *   bt_service_peer_name() 是"上次连过的对端名"，只配对过就会一直留着，
-         *   所以这里必须再用 bt_service_is_connected() 卡一道 —— 没连接就退回类别名，
-         *   既不显示设备名、也不显示"已连接"。
-         */
+        /* 仅已连接的蓝牙设备可作为输出，配对记录不足以判断。 */
         const bool conn = bt_service_is_connected();
         if (conn && nm && nm[0]) {
             snprintf(bt_desc, sizeof(bt_desc), "蓝牙音频设备 %s 已连接", nm);
@@ -188,7 +178,7 @@ static void out_picker_row(lv_obj_t *col, audio_out_t o, const char *sym, uint32
     } else if (o == AUDIO_OUT_SPEAKER) {
         st = "ES8389 + NS4150B";
     } else if (o == AUDIO_OUT_USB) {
-        /* 位深是**自动判断**的（有 24bit alt 就用 24），这里如实显示实际用了多少 */
+        /* 位深是自动判断的（有 24bit alt 就用 24），这里如实显示实际用了多少 */
         static char usb_st[48];
         const int bd = usb_audio_bit_depth();
         if (usb_audio_is_ready() && bd) {
@@ -229,7 +219,7 @@ static void on_output_click(lv_event_t *e)
     out_picker_row(s_out_dlg.body, AUDIO_OUT_SPEAKER,   LV_SYMBOL_VOLUME_MAX, 0xE8973A);
     out_picker_row(s_out_dlg.body, AUDIO_OUT_BLUETOOTH, LV_SYMBOL_BLUETOOTH,  0x4A6FA5);
     /*
-     * USB 声卡：**只有插着（且流已起来）才列出这一行**（需求）。
+     * USB 声卡：只有插着（且流已起来）才列出这一行（需求）。
      * 弹窗是一次性快照（关掉再开才会重扫），所以插上声卡后要重新点开这个按钮。
      */
     if (usb_audio_is_ready()) {
@@ -244,11 +234,11 @@ static void on_output_click(lv_event_t *e)
  *
  * 需求：长按输出设备按钮直接跳到"设置 → 蓝牙"，省掉"进设置 → 点蓝牙"两步。
  *
- * ★ 长按里**不能**直接 push 页面（和 app_online 的长按菜单是同一个坑，见 AGENTS 14.6）：
+ * 长按里不能直接 push 页面（和 app_online 的长按菜单是同一个坑，见 AGENTS 14.6）：
  *   LVGL 在按压期间会不断重新命中手指下的对象（lv_indev.c 的 pointer_search_obj），
- *   而 indev_proc_release() 里**长按之后照样补发 CLICKED**（它只跳过 short_click）。
+ *   而 indev_proc_release() 里长按之后照样补发 CLICKED（它只跳过 short_click）。
  *   跳过去的蓝牙页里，手指那个位置正好可能是设备列表的一行 —— 松手那一下就会
- *   莫名其妙去连一台设备。所以长按只置一个请求，等**手指抬起来**再跳。
+ *   莫名其妙去连一台设备。所以长按只置一个请求，等手指抬起来再跳。
  */
 static void open_bt_deferred(void *arg)
 {
@@ -278,7 +268,7 @@ static void on_output_long(lv_event_t *e)
 lv_obj_t *music_view_output_make_btn(lv_obj_t *parent)
 {
     /* 短按必须挂 LV_EVENT_SHORT_CLICKED：见 music_view_output.h 的说明。
-     * 图标用**位图版**的图标键工厂：用户指定的 out_device SVG（字形里没有那个图形），
+     * 图标用位图版的图标键工厂：用户指定的 out_device SVG（字形里没有那个图形），
      * 尺寸/命中区/按下反馈与其它控制键完全一致。 */
     const audio_out_t cur = audio_service_get_output();
     /* fg_opa 取 70%：与相邻几个 60%~90% 白的字形图标同一档亮度（设计稿里这个图标是

@@ -1,9 +1,4 @@
-/*
- * ui_router.cc —— 页面栈路由
- *
- * 维护页面栈，避免 lv_screen_load 的不可控性；返回手势需要"上一层"做视差背景，
- * 所以栈必须自己管理（保留上一屏对象而不是立刻删除）。
- */
+/* 页面栈路由 */
 #include "ui_core.h"
 #include "ui_internal.h"
 
@@ -15,7 +10,7 @@ static const char *TAG = "ui_router";
 #define UI_ROUTER_MAX 8
 
 /*
- * 页面切换：**不做过渡动画**（2026-12 需求），直接切屏。
+ * 页面切换：不做过渡动画（2026-12 需求），直接切屏。
  *
  * 原先 push 走 lv_screen_load_anim(OVER_LEFT)、pop 走 OUT_RIGHT，220 ms。
  * 去掉之后 push/pop 都直接用 lv_screen_load()：
@@ -80,7 +75,7 @@ esp_err_t ui_router_push(const page_desc_t *page)
     if (s_depth > 0) {
         entry_exit(&s_stack[s_depth - 1]);
         /*
-         * 这里**故意不**给旧页加 LV_OBJ_FLAG_HIDDEN：
+         * 这里故意不给旧页加 LV_OBJ_FLAG_HIDDEN：
          *   1) LVGL 只渲染"活动屏幕"，lv_screen_load() 本身就是切换，hide 是多余的；
          *   2) 对 screen 对象调用 flag API 会踩到 LVGL 9.5 的 NULL-parent 路径
          *      （screen 的 parent 是 NULL，lv_obj_mark_layout_as_dirty 不判空）→ 崩溃。
@@ -120,7 +115,7 @@ static esp_err_t router_pop(void)
     ui_volume_hide();
 
     /*
-     * 顺序很重要：**先把上一层切为活动屏幕，再销毁顶层**。
+     * 顺序很重要：先把上一层切为活动屏幕，再销毁顶层。
      * 反过来先删，等于删掉当前活动屏幕，而显示管线仍持有它的指针 → 崩溃。
      */
     s_depth--;
@@ -128,18 +123,7 @@ static esp_err_t router_pop(void)
 
     lv_screen_load(prev->scr);
 
-    /*
-     * 两段式销毁（工程规范 F4）：**绝不能在事件回调里同步删屏** ——
-     * 返回手势的调用链是 on_released → ui_router_pop，此时 LVGL 事件派发器
-     * 仍在遍历该对象树，同步 lv_obj_delete 会 hard fault。
-     * 用 lv_obj_delete_async，等派发与切屏都结束后再释放。
-     *
-     * 另：不要对 prev->scr 调 lv_obj_remove_flag(HIDDEN) —— LVGL 9.5 的
-     * lv_obj_remove_flag 在 HIDDEN 分支**无条件**执行
-     *     lv_obj_mark_layout_as_dirty(lv_obj_get_parent(obj));
-     * 而 screen 的 parent 为 NULL，该函数又不判空，直接空指针解引用。
-     * （lv_obj_add_flag 只在"布局定位状态变化"时才走那行，所以 push 侥幸没崩。）
-     */
+    /* 事件派发结束后再销毁旧屏，避免回调访问已释放的对象树。 */
     if (top->scr) {
         lv_obj_delete_async(top->scr);
         top->scr = NULL;

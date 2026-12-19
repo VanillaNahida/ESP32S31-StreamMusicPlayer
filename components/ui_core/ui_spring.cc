@@ -1,12 +1,4 @@
-/*
- * ui_spring.cc —— 常驻弹簧动画控制器实现
- *
- * 物理模型（半隐式欧拉，数值稳定）：
- *     a = k * (target - value) - c * velocity
- *     velocity += a * dt
- *     value    += velocity * dt
- * k = 300 / c = 34 时接近临界阻尼（2*sqrt(300) ≈ 34.6），到位不超调、不抖。
- */
+/* 常驻弹簧动画控制器实现 */
 #include "ui_spring.h"
 
 #include <math.h>

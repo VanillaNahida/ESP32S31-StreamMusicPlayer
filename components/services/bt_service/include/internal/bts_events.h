@@ -2,7 +2,7 @@
  * bts_events.h —— bt_service 内部：蓝牙栈事件回调（发现/连接/流状态/媒体键）
  *
  * 对应 bt_service.cc 887–1020。回调跑在蓝牙栈（BTC）任务上下文：
- * **别做重活、别碰 LVGL**（远端媒体键转发出去的回调也一样，见 bt_service.h）。
+ * 别做重活、别碰 LVGL（远端媒体键转发出去的回调也一样，见 bt_service.h）。
  */
 #pragma once
 

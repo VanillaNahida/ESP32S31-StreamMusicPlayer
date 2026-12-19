@@ -1,6 +1,4 @@
-/*
- * mm_mem.cc —— 见 mm_mem.h 的长注释（为什么大块缓冲必须先要 PSRAM）。
- */
+/* mm_mem.cc —— 见 mm_mem.h 的长注释（为什么大块缓冲必须先要 PSRAM）。 */
 #include "internal/mm_mem.h"
 
 #include <stdlib.h>

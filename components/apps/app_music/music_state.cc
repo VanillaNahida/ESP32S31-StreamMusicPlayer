@@ -1,5 +1,5 @@
 /*
- * music_state.cc —— 共享状态的实现 + 几处**粗粒度状态迁移**
+ * music_state.cc —— 共享状态的实现 + 几处粗粒度状态迁移
  *
  * 为什么不给每个字段配一对 getter/setter：那等于把全局变量换个写法，仍然约束不了时序。
  * 这里只提供"起播/切回本地/定位受理/看门狗复位"这几个真正成套的动作，
@@ -11,7 +11,7 @@
 #include <string.h>
 
 /* 固件唯一实例（声明在 music_state.h）。
- * ⚠ C++ 的指定初始化必须按**声明顺序**写，别图省事乱序（-Werror 直接报错）。 */
+ * C++ 的指定初始化必须按声明顺序写，别图省事乱序（-Werror 直接报错）。 */
 music_state_t g_music_state = {
     .index          = -1,
     .play_mode      = MUSIC_MODE_LIST,

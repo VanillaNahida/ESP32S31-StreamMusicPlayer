@@ -1,16 +1,4 @@
-/*
- * gallery_scan.cc —— 图库：扫 SD 卡里的图片
- *
- * 只做"找文件 + 读 stat"，**不开文件内容**：
- *   - 类型按扩展名判（jpg/jpeg/png/gif，大小写不敏感）；
- *   - 大小与修改时间来自 stat()（FATFS 的 vfs_fat_stat 会把目录项里的
- *     fdate/ftime 换算成 st_mtime，见 IDF components/fatfs/vfs/vfs_fat.c 的
- *     update_stat_struct）。⚠ 必须用 **stat(路径)**，不能用 fstat(fd) ——
- *     vfs_fat_fstat 把 st_mtime 固定写成 0。
- *
- * 递归下钻 GAL_SCAN_DEPTH 层，最多收 GAL_MAX_ITEMS 张；排序在收完之后做，
- * 于是超过上限时被丢掉的是"名字靠后"的那些（顺序可预期，不是 readdir 随机序）。
- */
+/* 扫描 SD 卡图片目录。 */
 #include "gallery_internal.h"
 
 #include <dirent.h>
@@ -63,7 +51,7 @@ const char *gallery_kind_name(gal_kind_t k)
 
 /* ------------------------------------------------------------------ 文件头
  *
- * 只为了"详细信息"能报**原始**分辨率（解码器会按长边折半，拿解码后的尺寸
+ * 只为了"详细信息"能报原始分辨率（解码器会按长边折半，拿解码后的尺寸
  * 当分辨率是错的）。三个容器都只需要读前几百字节：
  *
  *   JPEG  SOF0/SOF1/SOF2 段：precision(1) height(2) width(2)，大端
@@ -177,7 +165,7 @@ static int item_cmp(const void *a, const void *b)
 
 /*
  * 扫描进度：给 UI 显示"正在扫描… 已找到 N 张"（扫描线程写，LVGL 任务读）。
- * 没有它的话，扫大卡时那几百毫秒屏幕上是**一动不动**的一行字，体感像卡死。
+ * 没有它的话，扫大卡时那几百毫秒屏幕上是一动不动的一行字，体感像卡死。
  */
 static volatile int s_scan_found;
 
@@ -186,24 +174,7 @@ int gallery_scan_progress(void)
     return s_scan_found;
 }
 
-/*
- * ⚠⚠ 这里**绝对不能**对每个目录项调 stat()。
- *
- * FATFS 的 stat/f_stat 是"从目录头开始线性查名字"（ff.c 的 dir_find），
- * 也就是说它自己就要把整个目录再扫一遍 —— 对 N 个条目各 stat 一次就是 O(N²)
- * 的目录扇区读。真机上 500 个文件的目录 = 一万多次扇区读，几秒起步，
- * 这正是"进入图库后扫描时间过长"的根因。
- *
- * 现在改成：
- *   1. 目录/文件类型直接用 readdir 的 **d_type** —— VFS 的 vfs_fat_readdir_r
- *      从 f_readdir 的 FILINFO 里填（AM_DIR 位），**不额外读卡**；
- *      只有 DT_UNKNOWN（极少数文件系统）才退回一次 stat 兜底；
- *   2. 大小/修改时间**不在这里取** —— 交给解码工作线程：它本来就要打开那个文件
- *      读文件头，顺手 stat 一次（一次 O(目录长度) 而已），随解码结果一起交回 UI。
- *   3. 非图片文件连路径都不拼（省 snprintf）。
- *
- * 结果：整趟扫描就是"每个目录顺序读一遍"，只有 O(N) 次扇区读。
- */
+/* FATFS 的 stat 会从目录头查找，逐项调用会让扫描退化为 O(n²)。 */
 static void scan_dir(const char *dir, int depth, gal_item_t *items, int *count)
 {
     if (*count >= GAL_MAX_ITEMS) {

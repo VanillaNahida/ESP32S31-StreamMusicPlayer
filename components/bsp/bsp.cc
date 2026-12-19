@@ -1,11 +1,4 @@
-/*
- * bsp.cc —— 板级支持层公共部分
- *
- * 设备采用**惰性初始化**（与官方 display_lvgl / play_sdcard_music 示例一致）：
- * 不调用 esp_board_manager_init() 一次性拉起全部设备，而是各自按需
- * esp_board_manager_init_device_by_name()，避免把本项目用不到的摄像头等
- * 设备也初始化一遍（耗时且会刷错误日志）。
- */
+/* 板级支持层公共部分 */
 #include "bsp.h"
 #include "bsp_internal.h"
 

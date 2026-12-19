@@ -1,16 +1,4 @@
-/*
- * music_view_player.cc —— 播放器页（视图层）的**状态与事件**部分
- *
- * 搬迁自 app_music.cc 的 354–433（模式与来源徽标）、700–705、1170–1180、
- * 1837–1870（圆按钮工厂）、2427–2425 之后的封面贴图、2460–2538（缓冲提示）、
- * 665–780（进度条手势）、1792–1835（页面销毁）。
- *
- * 页面**布局**在 music_view_page.cc（它把建好的控件指针填进 music_view_internal.h
- * 的控件表），歌词在 music_view_lyric.cc —— 三个文件只共享那张控件表，不互相回调。
- *
- * ★ 本文件只**读** music_state（要显示什么）并调用 music_player / music_online
- *   暴露的动作；唯一的例外是缓冲提示取数（audio_service_stream_*，纯查询，取值给绘制用）。
- */
+/* 播放器页面和控件事件。 */
 #include "music_view_player.h"
 
 #include <stdio.h>
@@ -51,7 +39,7 @@ music_player_ctrls_t *music_player_ctrls(void)
     return &s_c;
 }
 
-/* ------------------------------------------------------------------ 小工具 */
+/* 小工具 */
 
 static void label_set_if_changed(lv_obj_t *label, const char *text)
 {
@@ -67,7 +55,7 @@ static void label_set_if_changed(lv_obj_t *label, const char *text)
 
 /*
  * 图标键（设计稿口径）：44x44 透明命中区 + 居中 20 px 图标。
- * code 一般传 LV_EVENT_CLICKED；**有长按动作的按钮要传 LV_EVENT_SHORT_CLICKED**——
+ * code 一般传 LV_EVENT_CLICKED；有长按动作的按钮要传 LV_EVENT_SHORT_CLICKED——
  * 见输出设备按钮处的说明。
  *
  * 为什么图标用 lv_font_montserrat_20：设计稿的控制键图标是 18~24 px 的线稿，
@@ -102,7 +90,7 @@ lv_obj_t *music_view_make_icon_btn(lv_obj_t *parent, const char *sym, lv_event_c
 
 /*
  * 位图版的图标键：外观与上面的字形版完全一致，只是把 label 换成 lv_image。
- * 图标是**纯白**烘的（见 assets/icons/icons.txt 的口径），所以 fg 用 image_recolor
+ * 图标是纯白烘的（见 assets/icons/icons.txt 的口径），所以 fg 用 image_recolor
  * 直接染色，fg_opa 给整对象（等价字形版的 text_opa）。
  */
 lv_obj_t *music_view_make_icon_btn_image(lv_obj_t *parent, const lv_image_dsc_t *icon,
@@ -145,7 +133,7 @@ lv_obj_t *music_view_make_play_btn(lv_obj_t *parent)
     lv_obj_set_style_pad_all(b, 0, LV_PART_MAIN);
     lv_obj_set_style_opa(b, LV_OPA_50, LV_STATE_PRESSED);
 
-    lv_obj_t *l = lv_label_create(b);      /* ★ 必须是第 0 个子对象（见头文件） */
+    lv_obj_t *l = lv_label_create(b);      /* 必须是第 0 个子对象（见头文件） */
     lv_obj_set_style_text_font(l, &lv_font_montserrat_20, LV_PART_MAIN);
     lv_obj_set_style_text_color(l, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
     lv_label_set_text(l, LV_SYMBOL_PLAY);
@@ -153,7 +141,7 @@ lv_obj_t *music_view_make_play_btn(lv_obj_t *parent)
     return b;
 }
 
-/* ------------------------------------------------------------------ 来源徽标与模式 */
+/* 来源徽标与模式 */
 
 /*
  * 渠道胶囊的显隐（2026-11 用户："显示渠道的胶囊尽可能小，点击它可以隐藏，
@@ -187,7 +175,7 @@ static bool badge_show_load(void)
 
 /* 把"用户要不要看"贴到控件上（幂等；页面不在时是空操作）
  *
- * ⚠ 必须**先比状态再写**：tick 每 500 ms 调一次，而 lv_obj_add/remove_flag(HIDDEN)
+ * 必须先比状态再写：tick 每 500 ms 调一次，而 lv_obj_add/remove_flag(HIDDEN)
  *   会无条件 lv_obj_invalidate() —— 每 tick 让封面那一块重绘一次纯属浪费
  *   （还带着 clip_corner 的圆角裁切层）。 */
 static void badge_apply_visible(void)
@@ -232,21 +220,7 @@ static void on_src_badge_click(lv_event_t *e)
     ui_toast("音源标签已隐藏，可在「播放器设置」里重新显示", 2200);
 }
 
-/*
- * 封面左下角那个**渠道胶囊**（2026-11 用户要求）。
- *
- * 需求原话："歌曲专辑封面上不要有任何文字，仅允许歌曲专辑封面左下角有一个很小的
- * 圆形半透明胶囊标签的渠道指示：本地播放 / QQ音乐 / 网易云。每个圆形半透明胶囊标签
- * 需根据不同平台的主题色显示对应的颜色。"
- *
- * 实现：s_c.src_badge 是封面容器里的一个 lv_obj（LV_SIZE_CONTENT + LV_RADIUS_CIRCLE
- * = 胶囊），label 是它的第 0 个子对象，这里按音源换文案 + 换底色（半透明）。
- *
- * ★ 必须**按渠道分别判**：切歌时"在线/本地"可能没变（都在线），但来源会从网易云
- *   换到 QQ，只看 on_mode 的话第二首歌的渠道色就不更新了。所以状态位把渠道一起编进去。
- * ★ 用户还能点它把自己隐藏（状态落 NVS，见下面的 badge 显隐三个函数），
- *   所以这里每次都要顺带把可见性对齐（幂等）。
- */
+/* 封面左下角仅显示播放来源。 */
 void music_view_player_apply_src_badge(void)
 {
     const music_state_t *st = music_state();
@@ -295,7 +269,7 @@ void music_view_player_apply_src_badge(void)
  * 分工：取色在解码线程（music_cover.cc → music_state.cover_accent），
  * 这里只把 music_theme_accent_rgb() 的结果贴到控件上。
  *
- * ★ 必须缓存上次的 rgb：tick 每 500 ms 调一次，而 lv_obj_set_style_* 会让对象
+ * 必须缓存上次的 rgb：tick 每 500 ms 调一次，而 lv_obj_set_style_* 会让对象
  *   失效重绘（还会打断转圈动画），颜色没变就一个字节都别写。
  *   缓存初值 0（memset 得来）而主题色恒非 0，所以重进页面一定重新画一次。
  */
@@ -305,8 +279,8 @@ void music_view_player_accent_apply(void)
     const lv_color_t accent = lv_color_hex(rgb);
 
     /*
-     * ★ 页面不在（s_c.seek 是"页面建好了"的标志：bind_times 在建页中途就填它）时
-     *   **绝不能**把 rgb 记进缓存：否则"tick 先跑、页面后建"时缓存里已经是当前色，
+     * 页面不在（s_c.seek 是"页面建好了"的标志：bind_times 在建页中途就填它）时
+     *   绝不能把 rgb 记进缓存：否则"tick 先跑、页面后建"时缓存里已经是当前色，
      *   建页末尾那次 apply 会直接 return，控件就停在 view_page 里的默认琥珀色上。
      */
     if (!s_c.seek) {
@@ -318,7 +292,7 @@ void music_view_player_accent_apply(void)
     if (s_c.accent_rgb != rgb) {
         s_c.accent_rgb = rgb;
         /*
-         * ⚠ 重构稿（2026-11）的进度条填充与播放键是**白色**（设计稿明确写了
+         * 重构稿（2026-11）的进度条填充与播放键是白色（设计稿明确写了
          *   #FFFFFF 与 16% 白圆底），所以这里不再给 seek / btn 涂封面主色。
          *   封面主色继续体现在：单曲循环角标、各种转圈、频谱柱（下面两处）。
          */
@@ -368,11 +342,7 @@ void music_view_player_apply_play_mode(void)
     }
 }
 
-/* 点击循环模式按钮：列表循环 → 单曲循环 → 随机循环 → 列表循环
- * ★ 在线队列**不允许随机循环**：在线每换一首都要重新解析地址（还会重新缓冲），
- *   随机在在线歌单上没有意义，而且用户报过"在线循环模式失效"（见 tick 里换曲那段）。
- *   所以在线时这个按钮只在 列表循环 ↔ 单曲循环 之间切；想切到随机就挡下来并说明原因，
- *   别让按钮"看着能切、切了没反应"。 */
+/* 依次切换列表循环、单曲循环和随机播放。 */
 void music_view_player_on_mode_click(lv_event_t *e)
 {
     (void)e;
@@ -385,7 +355,8 @@ void music_view_player_on_mode_click(lv_event_t *e)
         if (st->on_mode) {
             st->play_mode = MUSIC_MODE_LIST;
             music_view_player_apply_play_mode();
-            ui_toast("在线播放不支持随机循环", 1500);
+            // 在线播放不支持随机循环
+            ui_toast("顺序循环", 1500);
             ESP_LOGI(TAG, "play mode: shuffle blocked on online queue -> %s",
                      music_play_mode_name(st->play_mode));
             return;
@@ -401,12 +372,12 @@ void music_view_player_on_mode_click(lv_event_t *e)
     ESP_LOGI(TAG, "play mode -> %s", music_play_mode_name(st->play_mode));
 }
 
-/* ------------------------------------------------------------------ 数值刷新 */
+/* 数值刷新 */
 
 /*
  * 歌名 / 歌手 / 封面信息条第 1 行。
  *
- * ★ 字号用 UI_FONT_TITLE_22（项目自带的 22 px 中文位图字体，生僻字回落 16 px）。
+ * 字号用 UI_FONT_TITLE_22（项目自带的 22 px 中文位图字体，生僻字回落 16 px）。
  *   放在这里（唯一的写入口），换曲时字号与文本一起换，不会出现"新歌用旧字号"。
  */
 static void apply_title_font(lv_obj_t *label, const char *text)
@@ -440,23 +411,7 @@ void music_view_player_set_play_icon(bool playing)
     }
 }
 
-/*
- * 加载态：播放按钮换成转圈 + 禁用点击。
- *
- * 需求原话（2026-10 用户）："在加载的时候禁用播放按钮，用加载动画来代替，
- * 可以避免一些奇奇怪怪的 bug" —— 确实是：加载期间（解析地址 / 抓封面歌词 / 缓冲）
- * 按播放会走 `on_play_pause()` → `audio_service_toggle()`，而这时会话可能刚建到一半，
- * toggle 失败后走"重新起播"分支 → **重新起播会释放屏上的封面再重新请求**，
- * 而这一次的封面数据可能已经被消费掉 → 封面就"没了"（用户报的现象）。
- *
- * 实现要点：
- *   - 转圈懒建在播放按钮**里面**（居中），与按钮同生共死，页面销毁时随按钮一起走；
- *   - 图标 label 是按钮的第 0 个子对象（见 music_view_page.cc 的建按钮处），
- *     加载时把它藏起来，转圈顶上；
- *   - `LV_STATE_DISABLED` 只负责"看起来禁用"（变暗）；**是否真的吃掉点击**
- *     由 `on_play_pause` 里那道门负责（别依赖 LVGL 的 disabled 语义）。
- *   - 幂等：tick 每 500 ms 调一次，状态没变直接返回，不动控件。
- */
+/* 加载态：播放按钮换成转圈 + 禁用点击 */
 void music_view_player_set_busy(bool busy)
 {
     if (!s_c.btn || s_c.btn_busy == busy) {
@@ -629,7 +584,7 @@ bool music_view_player_lyric_timed(void)
     return music_view_lyric_timed();
 }
 
-/* ------------------------------------------------------------------ 缓冲提示 */
+/* 缓冲提示 */
 
 /*
  * 缓冲提示文字（需求："缓冲中 20 KB/s" + 一个转圈，别让用户以为卡死）。
@@ -652,7 +607,7 @@ void music_view_player_refresh_buffer_hint(void)
     /*
      * 转圈的可见性在这里一并保证（而不是只在 set_buffering_hint() 里开）：
      * 起播流程里 music_online_start_track() → lyric_rebuild() → lyric_apply_mode()
-     * 会先把转圈藏起来，而这时 HTTP 流**才刚开始缓冲**（buf_show 仍为真）——
+     * 会先把转圈藏起来，而这时 HTTP 流才刚开始缓冲（buf_show 仍为真）——
      * 只看 set_buffering_hint() 的话，最该转圈的那一段反而没有转圈。
      * 所以"有文字就有转圈"，两处状态由这一个函数对齐。
      */
@@ -669,7 +624,7 @@ void music_view_player_refresh_buffer_hint(void)
 
 /*
  * 在线歌的"解析地址 + 抓封面 + 取歌词"是异步的（实测 1~3 秒）。
- * 这段时间右栏说明行显示"缓冲中 <速度>"，**并且把转圈转起来**（需求：
+ * 这段时间右栏说明行显示"缓冲中 <速度>"，并且把转圈转起来（需求：
  * 只写一行字看着像卡死）；起播时 music_online_start_track() 会走
  * lyric_rebuild() → lyric_apply_mode() 把它恢复成 歌词 / 暂无歌词。
  *
@@ -687,7 +642,7 @@ void music_view_player_set_buffering_hint(void)
     music_view_player_refresh_buffer_hint();   /* 首帧就有速度，并把转圈转起来 */
 }
 
-/* ------------------------------------------------------------------ 封面 */
+/* 封面 */
 
 static void cover_set_src(void *user, const void *dsc)
 {
@@ -737,7 +692,7 @@ void music_view_player_cover_pump(void)
 }
 
 /* 进播放器页时把留着的封面直接贴回来（不重新下载、不重新解码）。
- * ⚠ **不要**走 music_view_player_cover_show(NULL,…)：那会先把留着的像素释放掉。 */
+ * 不要走 music_view_player_cover_show(NULL,…)：那会先把留着的像素释放掉。 */
 void music_view_player_cover_reattach(void)
 {
     const void *dsc = music_cover_dsc();
@@ -747,7 +702,7 @@ void music_view_player_cover_reattach(void)
     }
 }
 
-/* ------------------------------------------------------------------ 进度条手势 */
+/* 进度条手势 */
 
 /* 触点 x 在抓取区里的比例 → 千分比（0~1000） */
 static int32_t seek_pointer_permille(void)
@@ -771,13 +726,13 @@ static int32_t seek_pointer_permille(void)
     return (int32_t)((int64_t)rel * 1000 / w);
 }
 
-/* 按下即跟手：拖动中只更新进度条与"已播"时间，**松手才真定位**
+/* 按下即跟手：拖动中只更新进度条与"已播"时间，松手才真定位
  * （seek 要暂停/恢复管线，边拖边定位会一顿一顿）
  *
- * ★ 时长未知（dur_ms == 0）时**也允许进入拖动**（2026-10 修"进度条完全不可用"）：
+ * 时长未知（dur_ms == 0）时也允许进入拖动（2026-10 修"进度条完全不可用"）：
  *   原来这里 `|| s_dur_ms == 0` 直接 return —— 于是 seeking 一直是 false，
  *   拇指不跟手，而且 on_seek_release() 在 `if (!seeking) return;` 就退出，
- *   **下面那句"时长未知，暂时无法拖动定位"的提示永远执行不到**。
+ *   下面那句"时长未知，暂时无法拖动定位"的提示永远执行不到。
  *   表现就是"按下去毫无反应、也没有任何解释"。
  *   现在：照样进拖动（拇指跟手，让用户看到控件是活的），松手时由 on_seek_release
  *   给出原因。视觉归位由 tick / 松手分支负责。
@@ -792,9 +747,9 @@ static void on_seek_press(lv_event_t *e)
     s_c.seeking = true;
     const int32_t permille = seek_pointer_permille();
     /*
-     * ★ 拇指必须跟着手指走（2026-11 用户："歌曲播放进度条在拖动的时候，小圆点没有跟着
+     * 拇指必须跟着手指走（2026-11 用户："歌曲播放进度条在拖动的时候，小圆点没有跟着
      *   触摸焦点移动"）。
-     *   原来这里只写了 lv_bar_set_value()，而圆点是**独立的对象**、位置只在
+     *   原来这里只写了 lv_bar_set_value()，而圆点是独立的对象、位置只在
      *   music_view_player_set_progress() 里摆；拖动期间 tick 又被 s_c.seeking 整段跳过
      *   —— 于是拖动时条在走、圆点钉在原地，松手才跳过去。现在按下/移动都自己摆一次。
      */
@@ -842,12 +797,7 @@ static void on_seek_release(lv_event_t *e)
     const int32_t permille = seek_pointer_permille();
     const uint32_t target  = music_seek_target_ms(permille, st->dur_ms);
 
-    /*
-     * 两道关都要给用户一句解释 —— 进度条是"活的"（拇指跟手），要是拖完什么都不发生，
-     * 用户只会以为界面卡了（2026-10 用户报的原话就是"点了没反应"）。
-     *   1) 容器：MP4/M4A/OGG 这类要索引/setup 头的格式，按字节跳过去解码器对不上帧；
-     *   2) 位置算不算得出来：本地要有 probe 到的平均码率，在线要有"总字节 + 时长"。
-     */
+    /* 无法提交拖动时提示原因。 */
     if (!music_player_seek_begin(target)) {
         return;
     }
@@ -860,11 +810,7 @@ static void on_seek_release(lv_event_t *e)
         music_fmt_time(target, buf, sizeof(buf));
         lv_label_set_text(s_c.cur, buf);
     }
-    /*
-     * ★ 高亮跟着新位置走。用 lyric_sync() 而**不是**"先清高亮行再调 lyric_tick()"：
-     *   后者会让"上一行"变成 -1，旧那行的高亮永远复位不掉 ——
-     *   多拖几次进度条，歌词区就亮起好几行（2026-10 用户报）。
-     */
+    /* 通过 lyric_sync 切换高亮，保留旧行索引以便还原样式。 */
     music_view_player_lyric_sync();
 }
 
@@ -880,7 +826,7 @@ void music_view_player_bind_seek(lv_obj_t *hit)
     lv_obj_add_event_cb(hit, on_seek_lost, LV_EVENT_PRESS_LOST, NULL);
 }
 
-/* ------------------------------------------------------------------ 红心（"我喜欢"） */
+/* 红心（"我喜欢"） */
 
 static void on_like_click(lv_event_t *e)
 {
@@ -908,7 +854,7 @@ void music_view_player_bind_like(lv_obj_t *btn, lv_obj_t *img, lv_obj_t *spin)
  * 合成一个位图 int 缓存起来，值没变就直接返回 —— tick 每 500 ms 调一次，
  * 每 tick 重设 src + recolor 会白白让 LVGL 失效重绘那块区域（还会打断转圈）。
  *
- * 只在**在线曲目**显示：本地文件没有网易云 id，收藏无从谈起。
+ * 只在在线曲目显示：本地文件没有网易云 id，收藏无从谈起。
  * 判断用 music_state.like_cur_id（music_like_tick 维护"当前曲目 id"），
  * 而不是自己再查一遍队列 —— 两边口径必须一致，否则会出现"按钮显示了但点不动"。
  */
@@ -920,7 +866,7 @@ void music_view_player_like_apply(void)
     const music_state_t *st = music_state();
     const bool show  = st->on_mode && st->like_cur_id[0];
     const bool busy  = show && st->like_busy;
-    /* ★ 只有"代次对得上"的结果才敢画：换歌时 like_seq 会 ++，而旧请求的工作线程
+    /* 只有"代次对得上"的结果才敢画：换歌时 like_seq 会 ++，而旧请求的工作线程
      *   可能刚好在换歌之后才把 like_state 写出来（音乐 A 的红心贴到音乐 B 上）。
      *   这种结果一律当"未知"处理 —— 亮不亮按未收藏画，tick 会重新同步一次。 */
     const bool fresh = (st->like_pub == st->like_seq);
@@ -964,7 +910,7 @@ void music_view_player_like_apply(void)
     }
 }
 
-/* 轻点封面：在封面**右侧**展开 / 收起歌词 */
+/* 轻点封面：在封面右侧展开 / 收起歌词 */
 void music_view_player_on_cover_click(lv_event_t *e)
 {
     (void)e;
@@ -1030,7 +976,7 @@ void music_view_player_bind_times(lv_obj_t *cur, lv_obj_t *tot, lv_obj_t *seek,
  *
  * 拆分页面时漏了这一步：label 建出来直接 set 了文本，却没有登记进控件表，
  * 于是 `s_c.title/s_c.artist` 永远是 NULL —— `music_view_player_set_now_playing()`
- * 变成空操作，表现就是"**页面初次进入显示正常，之后换曲再也不会更新**"
+ * 变成空操作，表现就是"页面初次进入显示正常，之后换曲再也不会更新"
  * （标题/歌手一直停在建页面那一刻的那首）。所有 `bind_*` 都是这个用途，
  * 新增控件时别只 set 文本忘了 bind。
  */
@@ -1040,7 +986,7 @@ void music_view_player_bind_now_playing(lv_obj_t *title, lv_obj_t *artist)
     s_c.artist = artist;
 }
 
-/* ------------------------------------------------------------------ 事件与销毁 */
+/* 事件与销毁 */
 
 void music_view_player_out_btn_sync(void)
 {
@@ -1055,10 +1001,10 @@ void music_view_player_on_delete(void)
     music_menu_on_page_delete();      /* "播放器设置"弹窗（FFT 开关 / 歌曲信息入口） */
     /* 频谱柱：删定时器、解绑子控件（柱子是页面里的对象，随页面一起销毁） */
     music_spectrum_detach();
-    /* 歌词控件归 music_view_lyric.cc；只解绑，**歌词数据留着**（重进页面直接重建） */
+    /* 歌词控件归 music_view_lyric.cc；只解绑，歌词数据留着（重进页面直接重建） */
     music_view_lyric_on_page_delete();
 
-    /* ★ 这里**不要**删 s_tick / s_media_timer：它们是开机建的常驻定时器
+    /* 这里不要删 s_tick / s_media_timer：它们是开机建的常驻定时器
      *（见 app_music_register_apps 里的说明）——删掉就等于"离开播放器页就不再续播/
      * 不再响应耳机按键"，正是 2026-10 那个"后台播完不继续"的 bug。 */
     /* 页面控件指针全部清空：定时器与回调别再往已销毁对象里写（tick 常驻，必须清）。
@@ -1066,13 +1012,7 @@ void music_view_player_on_delete(void)
     memset(&s_c, 0, sizeof(s_c));
     s_c.src_badge_state = -1;       /* 下次建页面要重新画一次 */
 
-    /*
-     * ★ 解码好的封面**故意不释放**（2026-10 用户报"切页面回来封面就没了"）：
-     *   封面像素是 PSRAM 里的 RGB565（240×240 ≈ 115 KB），描述符是指向它的堆内存
-     *   —— 两者都不属于 LVGL 对象，页面销毁后依然有效（产权在 music_cover.cc）。
-     *   留着它，下次进播放器页直接 lv_image_set_src() 贴回去，不用重新下载/解码；
-     *   真换曲时 start_track_*() 会 cover_show(NULL,...) 把它释放掉（有界，不会累积）。
-     */
+    /* 页面销毁后保留解码好的封面，返回时复用。 */
 }
 
 void music_view_player_page_delete_cb(lv_event_t *e)

@@ -1,19 +1,4 @@
-/*
- * os_qq_json.cc —— QQ 音乐 JSON → online_song_t（纯逻辑，可 host 单测）
- *
- * 服务端 /qq 把 sidecar 的响应原样放进 data（外壳统一成
- * {"code":200,"msg":"ok","data":…}），所以这里只需要认 sidecar 的模型字段。
- * 字段名来自 QQMusicApi 的 pydantic 模型（model_dump，**snake_case**）：
- *
- *   Song  { id, mid, name, title, subtitle, interval(秒), singer[{name,mid}],
- *           album{ id, mid, name, title, pmid }, pay{…}, file{ size_128mp3, … } }
- *   SongList { id, dirid, title, picurl, desc, songnum, listennum }
- *
- * ★ 封面不在响应里给 URL，要按 QQ 的 photo_new 规则自己拼：
- *     https://y.gtimg.cn/music/photo_new/T002R300x300M000<album.mid>.jpg
- *   （见 QQMusicApi 的 models/base.py 里 _build_photo_new_cover_url）。
- *   300x300 与网易云封面同档，播放器页放得下，也不浪费流量。
- */
+/* 将 QQ 音乐响应转换为公共曲目和歌单结构。 */
 #include "internal/os_qq.h"
 
 #include <stdio.h>

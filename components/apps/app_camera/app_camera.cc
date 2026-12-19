@@ -1,17 +1,4 @@
-/*
- * app_camera.cc —— 相机 App 页面
- *
- * 需求（2026-12 用户）：
- *   "添加应用相机，图标 assets/Camera.png，用来调用摄像头拍照并保存到 SD 卡的
- *    camera 文件夹，未插入 SD 卡的情况下只能预览不能拍照。保存格式为 JPG@640*480。"
- *
- * 线程纪律：
- *   - 预览转换、V4L2、JPEG 编码、写卡全部在 camera_service 的工作任务里；
- *   - 本文件只在 LVGL 任务里读服务状态、贴图、弹 Toast，**不做任何阻塞 IO**；
- *   - 页面销毁时先删 timer，再 camera_service_stop()（它会等任务退出）。
- *
- * 没插卡时：快门变灰，但仍可点击 —— 点了弹"未插入 SD 卡，只能预览"
- */
+/* 相机 App 页面 */
 #include "app_camera.h"
 
 #include <stdio.h>
@@ -66,7 +53,7 @@ static bool                   s_ui_busy;
 static char s_hint_cache[160];
 static char s_pill_cache[64];
 
-/* ------------------------------------------------------------------ 小工具 */
+/* 小工具 */
 
 static void label_set_once(lv_obj_t *label, const char *text, char *cache, size_t cache_len)
 {
@@ -92,7 +79,7 @@ static const char *sd_text(void)
     }
 }
 
-/* ------------------------------------------------------------------ 方向开关 */
+/* 方向开关 */
 
 /*
  * 两个小药丸：上下 = sensor VFLIP，镜像 = sensor HFLIP。
@@ -151,7 +138,7 @@ static void on_hmirror_chip(lv_event_t *e)
     chip_refresh(s_chip_h, s_chip_h_label, s_hmirror_ui);
 }
 
-/* ------------------------------------------------------------------ 快门外观 */
+/* 快门外观 */
 
 static void shutter_apply(bool enabled)
 {
@@ -169,7 +156,7 @@ static bool can_shoot(void)
            !s_ui_busy;
 }
 
-/* ------------------------------------------------------------------ 闪白 */
+/* 闪白 */
 
 static void flash_exec(void *var, int32_t v)
 {
@@ -193,7 +180,7 @@ static void flash_fire(void)
     lv_anim_start(&a);
 }
 
-/* ------------------------------------------------------------------ 状态刷新 */
+/* 状态刷新 */
 
 static void refresh_pill(void)
 {
@@ -251,7 +238,7 @@ static void refresh_saving(void)
     }
 }
 
-/* ------------------------------------------------------------------ 轮询 */
+/* 轮询 */
 
 static void attach_preview(void)
 {
@@ -363,7 +350,7 @@ static void poll_cb(lv_timer_t *t)
     }
 }
 
-/* ------------------------------------------------------------------ 页面 */
+/* 页面 */
 
 static void on_page_deleted(lv_event_t *e)
 {
@@ -576,7 +563,7 @@ lv_obj_t *camera_page_build(void)
     return scr;
 }
 
-/* ------------------------------------------------------------------ 注册 */
+/* 注册 */
 
 void app_camera_register(void)
 {

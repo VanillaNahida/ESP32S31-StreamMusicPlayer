@@ -1,21 +1,4 @@
-/*
- * bts_volume.cc —— bt_service 内部：AVRCP 绝对音量（走 esp_bt_audio 的
- * esp_bt_audio_vol.h，而不是自己发 AVRCP 命令）
- *
- * 事件流（真机验证时按这个顺序看日志）：
- *
- *   audio_service_set_volume(60)            ← 用户按 VOL+ / 拖滑条
- *     → bt_service_set_volume(60)
- *        → esp_bt_audio_vol_set_absolute(60)   ← AVRCP SetAbsoluteVolume（0~100）
- *           → 对端回 ESP_AVRC_CT_SET_ABSOLUTE_VOLUME_RSP_EVT
- *           → 对端再发 ESP_AVRC_RN_VOLUME_CHANGE
- *              → 组件派发 ESP_BT_AUDIO_EVENT_VOL_ABSOLUTE
- *                 → bts_volume_on_peer() → 上层回调（同步 UI/NVS，**不再回发**）
- *
- * 为什么必须"不再回发"：对端收到 SetAbsoluteVolume 后会回一条 VOLUME_CHANGE 通知，
- * 若这里再调一次 set_absolute 就又触发一条通知 —— 来回打乒乓。
- * 所以 on_peer() 只更新缓存，值没变时连回调都不发。
- */
+/* AVRCP 绝对音量同步，避免向对端回发收到的变化。 */
 
 #include "bts_volume.h"
 
@@ -37,16 +20,7 @@ static volatile bool s_avrcp_ok = false;
 static bts_volume_cb_t s_peer_cb;
 static void           *s_peer_user;
 
-/*
- * 限流：音量面板/控制中心的滑条每来一个 PRESSING 事件就调一次 set_volume
- * （实测 60~100 Hz），而每一次都会：① 往 BTC 投一条 AVRCP 命令 ② 让组件打一行
- * ESP_LOGI（"CT: Set volume to N"）。不挡一下，拖一次滑条就是上千行日志、
- * 115200 的 console 直接被刷爆（UART 是阻塞的，反过来还会拖慢 LVGL）。
- *
- * 判据：距上次下发 ≥60 ms，或本次跳变 ≥5%（快拖时立刻跟上）。
- * 被限流丢掉的那几次只更新缓存，**值不会丢** —— 下一次调用或
- * bts_volume_reapply()（流启动/切路由）会把最新值补发出去。
- */
+/* 拖动音量滑条会连续触发事件，限制 AVRCP 发送频率。 */
 #define BTS_VOL_MIN_INTERVAL_MS  60
 #define BTS_VOL_MIN_DELTA        5
 static int     s_last_sent = -1;   /* 上次真正发出去的音量 */
@@ -152,11 +126,11 @@ void bts_volume_on_peer(int percent)
     s_avrcp_ok = true;
     ESP_LOGI(TAG, "对端 AVRCP 把音量改成 %d%%", percent);
     if (s_peer_cb) {
-        s_peer_cb(percent, s_peer_user);   /* ⚠ 蓝牙栈上下文：上层只能更新状态 */
+        s_peer_cb(percent, s_peer_user);   /* 蓝牙栈上下文：上层只能更新状态 */
     }
 }
 
-/* ---------------------------------------------------------------- 对外（bt_service.h） */
+/* 对外（bt_service.h） */
 
 esp_err_t bt_service_set_volume(int percent)
 {

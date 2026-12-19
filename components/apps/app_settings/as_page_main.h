@@ -1,9 +1,4 @@
-/*
- * as_page_main.h —— 设置一级页（主页）的构建入口
- *
- * 只有 `page_settings` 需要被外面看到：`app_settings.cc` 要把它注册进 ui_app_registry。
- * 其余（摘要 tick / 删除回调 / s_sum[]）都是本页私有的。
- */
+/* 设置一级页（主页）的构建入口 */
 #pragma once
 
 #include "lvgl.h"

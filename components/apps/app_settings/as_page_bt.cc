@@ -1,9 +1,4 @@
-/*
- * as_page_bt.cc —— 蓝牙二级页（搜索 / 配对 / 连接 / 断开 / 解除配对）
- *
- * 原 app_settings.cc 1038–1260 行**整段搬迁**（函数名 / static 名 / 注释都不动，
- * 只把通用部件的调用换成 as_* 前缀）。
- */
+/* 蓝牙二级页（搜索 / 配对 / 连接 / 断开 / 解除配对） */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -19,7 +14,7 @@
 #include "as_radio.h"
 #include "as_widgets.h"
 
-/* ================================================================== 蓝牙 */
+/* 蓝牙 */
 
 static lv_obj_t *s_bt_status;
 static lv_obj_t *s_bt_list;
@@ -39,7 +34,7 @@ static bool bt_row_is_target(const uint8_t bda[6])
 /*
  * 行右侧的"转圈 + 连接中…"。
  *
- * 为什么必须有：以前点设备只弹一句 2 秒的 Toast，**行上什么都没有** —— 连接失败
+ * 为什么必须有：以前点设备只弹一句 2 秒的 Toast，行上什么都没有 —— 连接失败
  * （原来失败是完全静默的）之后用户看到的就是"点了没反应"。转圈是 lv_spinner 自带的
  * 无限循环动画，不用自己起定时器。
  */
@@ -283,7 +278,7 @@ static void bt_tick(lv_timer_t *t)
     as_label_set_if_changed(s_bt_status, buf);
 
     /*
-     * 需要重建列表的判据：状态 / 设备数 / 配对表代次 / 搜索中 / **连接目标**。
+     * 需要重建列表的判据：状态 / 设备数 / 配对表代次 / 搜索中 / 连接目标。
      * 目标必须算进去 —— 否则"从连 A 改成连 B"时状态一直是 CONNECTING，
      * 转圈会留在 A 那一行上。
      */
@@ -303,7 +298,7 @@ static void bt_tick(lv_timer_t *t)
 
     if (strcmp(sig, s_bt_sig) != 0 || s_bt_dirty) {
         /*
-         * ⚠ 手指正按着列表时**不要重建**：重建会把行对象删掉再建一份，LVGL 会给
+         * 手指正按着列表时不要重建：重建会把行对象删掉再建一份，LVGL 会给
          *   原对象发 PRESS_LOST —— 这次点击就凭空消失了（"点了没反应"的另一个
          *   来源，扫描期间尤其容易撞上）。延到松手后的下一个 tick 再建。
          */

@@ -1,14 +1,4 @@
-/*
- * ao_selftest.cc —— 在线链路自检（整段受 ONLINE_SELFTEST 门控，平时是空壳）
- *
- * 用途：无 UI 交互验证
- *   抓歌单 → 二进制落盘 → 读回 → 下载第一首音频 → 抓封面 → 解析流地址 → 起播
- * 整条链；结束时把测试歌单从 NVS/SD 清掉（音频缓存留着），日志里打 SELFTEST。
- * 用来在没有触摸操作的情况下验证 HTTP / 重定向 / 磁盘 / 解码这条链。
- *
- * ⚠ 这是唯一允许直接调 audio_service_* 的地方（其余在线起播一律交给 app_music，
- *   见 docs/audio-stack.md §5）。平时保持 ONLINE_SELFTEST=0。
- */
+/* 在线链路自检（整段受 ONLINE_SELFTEST 门控，平时是空壳） */
 #include "ao_selftest.h"
 
 #include "freertos/FreeRTOS.h"

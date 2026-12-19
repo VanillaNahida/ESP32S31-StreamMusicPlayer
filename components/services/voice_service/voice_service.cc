@@ -1,41 +1,4 @@
-/*
- * voice_service.cc —— 语音输入的"宿主"：把网络与麦克风接到 lvgl_pinyin_ime 的语音模块上
- *
- * 为什么需要这一层：`lvgl_pinyin_ime` 的语音部分**故意不碰网络、也不碰麦克风**
- * （见 include/lvgl_pinyin_ime/lv_pinyin_ime_voice.h 开头那段），它只做讯飞协议，
- * 要求调用方提供 4 个回调：
- *
- *     ws_open / ws_send_text / ws_close   → 本文件用 esp_websocket_client 实现
- *     audio_read                          → 本文件用板级 audio_adc 器件（ES8389 ADC）实现
- *
- * 数据通路：
- *
- *   ┌──── 组件任务（lvgl_pinyin_ime 的语音任务）────┐
- *   │  每 40 ms 调 audio_read() 拿 1280 B 16k/16bit/1ch
- *   │  ──▶ 签名 + JSON 封帧 ──▶ ws_send_text() ──▶ WebSocket ──▶ 讯飞
- *   │  ◀── lv_pinyin_ime_voice_ws_message()（在本文件的 ws 事件回调里，网络任务）
- *   └──────────────────────────────────────────────┘
- *
- * 几个关键决定：
- *
- *  1. **麦克风走 audio_adc，不走播放那个 audio_dac**。板级 YAML 里它们是**两个独立器件**
- *     （各自一根 I2S：i2s_audio_out / i2s_audio_in，`adc_enabled: true/false`），
- *     所以麦克风可以**原生按 16 kHz 采**（讯飞要的就是这个），既不用软件重采样，
- *     也不影响播放的 48 kHz 通路。
- *
- *  2. **识别期间自动暂停播放、结束自动恢复**（用户要求）：否则扬声器的声音会被
- *     麦克风收进去。恢复只在"本来就在播"时才做（记了 s_resume_needed）。
- *
- *  3. **ws_open 必须等握手完成才返回**（组件紧接着就要发第一帧音频）：
- *     用信号量在 WEBSOCKET_EVENT_CONNECTED 里放行。
- *
- *  4. **JSON 先拷进本文件自己的缓冲再交给组件**：组件会就地解析（把 \uXXXX 解成
- *     UTF-8）并写 `buf[len] = '\0'`，直接拿 ws 库的指针会越界一个字节。
- *
- * 密钥：来自 Kconfig（menuconfig → Component config → lvgl_pinyin_ime → Voice input），
- * `lv_pinyin_ime_voice_cfg_default()` 已经把它们填进 cfg，这里只补 host。
- * 三个都空时会在日志里明确提示，方便定位"为什么点了没反应"。
- */
+/* 讯飞语音识别。采集与播放共用 48 kHz 总线，上传前转换为 16 kHz 单声道。 */
 
 #include "voice_service.h"
 
@@ -64,19 +27,7 @@ static const char *TAG = "voice_svc";
 
 /* 板级 YAML（board_devices.yaml）里的器件名：ES8389 ADC，独立 I2S i2s_audio_in */
 #define VOICE_ADC_DEV_NAME   "audio_adc"
-/*
- * ★★ 2026-10 实机定位：麦克风必须**按 I2S 总线的时钟采**，不能按讯飞要的 16 kHz 采。
- *
- * 板级 YAML 里 audio_adc / audio_dac 虽然是两个器件，但它们**共用 I2S0（TDM）这一条总线**
- * （日志：`I2S[0] TDM, RX, ws:4, bclk:3, dout:5, din:6` + `Negotiate duplex bus: port=0
- * active=RX mode=TDM peer=TX`）。按 16 kHz 开麦时 ES8389 直接拒绝：
- *     W ADEV_BUS: Negotiate duplex bus: TX and RX clocks do not match
- *     E ADEV_CODEC: Failed to set data interface format, ret=0x106   (ESP_ERR_NOT_SUPPORTED)
- *     E voice_svc: 麦克风打开失败（16000 Hz 1ch 16bit）
- *
- * 所以：**采 48 kHz（与播放一致）+ 软件降采样到 16 kHz**。代价是一点 CPU（每 40 ms
- * 处理 1920 帧，可忽略），换来的是"能和播放同时打开"。
- */
+/* 录放共用 48 kHz TDM 时钟，采集后转为语音识别所需的 16 kHz。 */
 #define VOICE_BUS_RATE       48000   /* I2S 总线采样率，必须与播放一致 */
 #define VOICE_BUS_CHANNELS   2       /* TDM 总线是 2ch，跟着走 */
 #define VOICE_MIC_BITS       16
@@ -96,18 +47,7 @@ static int16_t s_mic_raw[VOICE_FRAME_FRAMES * VOICE_DECIM * VOICE_BUS_CHANNELS];
 static esp_codec_dev_handle_t      s_mic;
 static bool                        s_mic_open;
 
-/*
- * ---------------- 麦克风增益（2026-11：用户报"要很大声才识别"） ----------------
- *
- * ES8389 的 ADC 侧有一个**模拟 PGA**，档位 0 / 3.5 / 6.5 / 9.5 / 12.5 … 36.5 dB
- * （`es8389_reg.h` 的 `es8389_mic_gain_t`）。而驱动在 `es8389_open()` 里把它写成
- *     write_reg(0x72/0x73, (InputSel << 4) + 0)      ← 低 4 bit = 增益 = 0 dB
- * 于是默认电平极低：真机实测峰值只有 -50…-29 dBFS，正常说话应是 -20…-6 dBFS。
- * 电平太低时讯飞服务端的 VAD 直接当静音 —— 这就是"识别为空 / 漏字 / 要大喊"。
- *
- * 修法：开麦之后用 `esp_codec_dev_set_in_gain()` 抬 PGA（模拟域，不会像软件乘
- * 数字那样把量化噪声一起放大）。可调，存 NVS，设置页的"麦克风测试"里有 ± 按钮。
- */
+/* 开麦后设置 ES8389 的 ADC 模拟增益。 */
 static const float k_mic_gain_steps[] = {0.0f, 6.5f, 12.5f, 18.5f, 24.5f, 30.5f, 36.5f};
 #define MIC_GAIN_STEP_COUNT  (sizeof(k_mic_gain_steps) / sizeof(k_mic_gain_steps[0]))
 /* 默认 +30.5 dB：实测峰值 -50…-29 dBFS 抬到 -20…+1 dBFS，正好落进识别区间，
@@ -132,7 +72,7 @@ static bool s_resume_needed;
 /* 收 JSON 用的缓冲（组件会拷进自己的队列，所以复用一份就够） */
 static EXT_RAM_BSS_ATTR char s_json[VOICE_WS_BUF];
 
-/* ------------------------------------------------------------------ 麦克风 */
+/* 麦克风 */
 
 /* 把任意 dB 吸附到最近的硬件档位 —— UI 显示值与驱动实际取到的值必须一致，
  * 否则会出现"我调到 31 dB 了怎么没反应"（驱动是按档位向下取的）。 */
@@ -187,9 +127,9 @@ static void mic_gain_save(float db)
 /*
  * 把 s_gain_db 写进 codec 的 ADC PGA。
  *
- * ⚠ 必须在 `esp_codec_dev_open()` **之后**调：`es8389_open()` 自己会把 0x72/0x73
+ * 必须在 `esp_codec_dev_open()` 之后调：`es8389_open()` 自己会把 0x72/0x73
  *   刷成 0 dB，先设后开等于白设（驱动还会打 "mic PGA: codec not open"）。
- * ⚠ 失败不致命：退回 `host_audio_read()` 里的软件增益（音质稍差但能用）。
+ * 失败不致命：退回 `host_audio_read()` 里的软件增益（音质稍差但能用）。
  */
 static void mic_gain_apply(void)
 {
@@ -212,8 +152,8 @@ static esp_err_t mic_ensure_open(void)
     if (s_mic == NULL) {
         void *handle = NULL;
         /*
-         * ★ 器件不会自己就绪：板级管理器只自动初始化 board_info 里登记的那些，
-         *   audio_adc 必须**显式 init**，否则 get_device_handle 会报
+         * 器件不会自己就绪：板级管理器只自动初始化 board_info 里登记的那些，
+         *   audio_adc 必须显式 init，否则 get_device_handle 会报
          *     E BOARD_MANAGER: Device audio_adc not found, error: 801fe
          *     E BOARD_DEVICE: Device audio_adc handle is NULL
          *   （实机踩过）。重复 init 会返回"已初始化"类错误，忽略即可。
@@ -247,7 +187,7 @@ static esp_err_t mic_ensure_open(void)
         ESP_LOGI(TAG, "麦克风就绪：总线 %u Hz %uch %ubit → 降采样输出 %u Hz 单声道（板载 MIC1/MIC2）",
                  (unsigned)VOICE_BUS_RATE, (unsigned)VOICE_BUS_CHANNELS, (unsigned)VOICE_MIC_BITS,
                  (unsigned)VOICE_MIC_RATE);
-        mic_gain_apply();     /* ★ 必须在 open 之后（open 会把 PGA 刷回 0 dB） */
+        mic_gain_apply();     /* 必须在 open 之后（open 会把 PGA 刷回 0 dB） */
     }
     return ESP_OK;
 }
@@ -338,7 +278,7 @@ static int host_audio_read(void *user, void *buf, size_t len, uint32_t timeout_m
     return VOICE_FRAME_BYTES;
 }
 
-/* ------------------------------------------------------------------ WebSocket */
+/* WebSocket */
 
 static void ws_event_cb(void *arg, esp_event_base_t base, int32_t event_id, void *event_data)
 {
@@ -365,7 +305,7 @@ static void ws_event_cb(void *arg, esp_event_base_t base, int32_t event_id, void
             }
             if (d->data_len < (int)sizeof(s_json)) {
                 memcpy(s_json, d->data_ptr, (size_t)d->data_len);
-                /* ★ 组件会就地解析并写 buf[len] = '\0'，所以要留这个可写字节 */
+                /* 组件会就地解析并写 buf[len] = '\0'，所以要留这个可写字节 */
                 s_json[d->data_len] = '\0';
                 lv_pinyin_ime_voice_ws_message(s_voice, s_json, (size_t)d->data_len);
             } else {
@@ -400,7 +340,7 @@ static void ws_event_cb(void *arg, esp_event_base_t base, int32_t event_id, void
     }
 }
 
-/* 组件要求：**握手完成后才返回**（它紧接着就要发第一帧音频） */
+/* 组件要求：握手完成后才返回（它紧接着就要发第一帧音频） */
 static int host_ws_open(void *user, const char *url)
 {
     (void)user;
@@ -414,7 +354,7 @@ static int host_ws_open(void *user, const char *url)
         cfg.task_stack             = 6 * 1024;
         cfg.disable_auto_reconnect = true;     /* 重连策略由组件状态机决定，别在底层偷偷重连 */
         cfg.network_timeout_ms     = VOICE_WS_TIMEOUT_MS;
-        /* ★ 少了这一行会直接连不上：
+        /* 少了这一行会直接连不上：
          *   E esp-tls-mbedtls: No server verification option set in esp_tls_cfg_t structure
          * 讯飞是 wss（TLS），必须给根证书；IDF 自带的证书包最省事。 */
         cfg.crt_bundle_attach      = esp_crt_bundle_attach;
@@ -477,15 +417,9 @@ static const lv_pinyin_ime_voice_host_t s_host = {
     .audio_read    = host_audio_read,
 };
 
-/* --------------------------------------------------------- 自动暂停 / 恢复 */
+/* 自动暂停 / 恢复 */
 
-/*
- * 用户要求："开始识别自动暂停播放、结束恢复"。
- *
- * 判据只看会话状态（CONNECTING/LISTENING/FINISHING = 正在忙），不看按键 —— 这样
- * 无论从哪个入口（⌨ 页、语音键）开始，行为一致。DONE/ERROR 之后组件会短暂停留再
- * 回到 IDLE，这里**不等 IDLE**：一离开"忙"就恢复播放，听感更跟手。
- */
+/* 根据识别会话状态暂停和恢复播放，覆盖所有触发入口。 */
 static void on_voice_state(lv_event_t *e)
 {
     (void)e;
@@ -515,7 +449,7 @@ static void on_voice_state(lv_event_t *e)
     }
 }
 
-/* ------------------------------------------------------------------ 对外 */
+/* 对外 */
 
 bool voice_service_available(void)
 {
@@ -553,7 +487,7 @@ void voice_service_attach_ime(lv_obj_t *ime)
         return;
     }
     /*
-     * 先让组件把会话建出来（这一步**还没有 host**，所以只能"能建就建"），
+     * 先让组件把会话建出来（这一步还没有 host，所以只能"能建就建"），
      * 再用 set_config() 把 host 与密钥补上 —— 这正是组件设计好的接入顺序
      * （见 lv_pinyin_ime.c 里 create() 那段注释）。下次 start() 生效。
      */
@@ -566,7 +500,7 @@ void voice_service_attach_ime(lv_obj_t *ime)
         s_voice = v;
         s_ime   = ime;                            /* 麦克风测试页要用它做入口 */
         lv_pinyin_ime_voice_cfg_t cfg = lv_pinyin_ime_voice_cfg_default();
-        cfg.host = &s_host;                       /* ★ 四个回调在这里补上 */
+        cfg.host = &s_host;                       /* 四个回调在这里补上 */
         lv_pinyin_ime_voice_set_config(v, &cfg);
         lv_obj_add_event_cb(ime, on_voice_state, lv_pinyin_ime_event_voice_state(), NULL);
         ESP_LOGI(TAG, "键盘已接上语音输入");
@@ -583,7 +517,7 @@ lv_pinyin_ime_voice_t *voice_service_voice(void)
     return s_voice;
 }
 
-/* ------------------------------------------------------------------ 麦克风增益 */
+/* 麦克风增益 */
 
 float voice_service_mic_gain_db(void)
 {

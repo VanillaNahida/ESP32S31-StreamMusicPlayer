@@ -1,21 +1,4 @@
-/*
- * os_account.cc —— 账号 API base + 账号信息 / 歌单分页 / 每日推荐 / 直链
- *
- * 逐字搬自原 online_service.cc：
- *   online_netease_api_base       2124–2141
- *   online_netease_api_base_set   2143–2165
- *   online_netease_account        2905–2944
- *   online_netease_account_playlists 2946–3035
- *   playlist_detail_fallback      3041–3063
- *   online_netease_playlist_page  3065–3130
- *   online_netease_daily_songs    3132–3166
- *   online_netease_song_url       3168–3227
- * 只加 os_ 前缀 / 换成访问器：
- *   json_id_str → os_json_id_str、pick_array → os_pick_array、
- *   song_from_json → os_song_from_json、fill_songs → os_fill_songs、
- *   net_api_get_ex → os_net_api_get_ex、s_last_err 读取 → os_state_last_error()。
- * URL、查询串、"每日推荐 cookie 体检"那一行日志文案全部原样。
- */
+/* 账号信息、歌单和播放直链请求。 */
 #include "esp_http_client.h"   /* ESP_ERR_HTTP_EAGAIN / ESP_ERR_TIMEOUT 在这里定义（分页重试要用）*/
 #include "internal/os_account.h"
 
@@ -155,11 +138,11 @@ esp_err_t online_netease_avatar_data(const char *url, uint8_t **out, size_t *out
     *out_len = 0;
 
     /*
-     * ★ 头像 CDN 默认是 https://…，但本板（ESP32-S31 + CONFIG_MBEDTLS_HARDWARE_AES
+     * 头像 CDN 默认是 https://…，但本板（ESP32-S31 + CONFIG_MBEDTLS_HARDWARE_AES
      *   + CONFIG_MBEDTLS_AES_USE_INTERRUPT）走 https 时 TLS 握手/证书都过了，
      *   读响应头却稳定报「esp-tls-mbedtls: read error :-0x0087」
      *   （PSA_ERROR_INVALID_ARGUMENT，7 KB 的小图也会触发）；同一个 CDN 的
-     *   封面 URL 本来就是 http://，一直正常。头像也是**公开图片、不带 cookie**，
+     *   封面 URL 本来就是 http://，一直正常。头像也是公开图片、不带 cookie，
      *   所以优先走 http；万一 CDN 哪天拒绝 http，再退回 https 试一次。
      */
     char base_url[ONLINE_URL_MAX + 32];
@@ -202,13 +185,7 @@ esp_err_t online_netease_account_playlists(const char *uid, online_acct_playlist
         return ESP_ERR_INVALID_ARG;
     }
     *out_n = 0;
-    /*
-     * ★ 必须**分页**（2026-10 用户报"账号歌单列不全"）：
-     *   服务端 module/user_playlist.js 是
-     *     { uid, limit: query.limit || 30, offset: query.offset || 0, includeVideo: true }
-     *   并且响应里带 `more` 标志。只取第一页 = 只拿到前 N 个歌单。
-     *   这里按 limit=100 翻页，直到 more=false / 空页 / 塞满 max（另设 10 页上限防死循环）。
-     */
+    /* 分页加载账号歌单，避免遗漏后续页。 */
     size_t cnt = 0;
     bool truncated = false;
     int offset = 0;
@@ -326,7 +303,7 @@ esp_err_t online_netease_playlist_page(const char *pl_id, size_t offset,
     }
 
     /*
-     * ★★ **一次只取一页**（见头文件里的体积账）：/playlist/track/all 返回的是完整
+     * 一次只取一页（见头文件里的体积账）：/playlist/track/all 返回的是完整
      *   song detail 对象（≈2.3 KB/首），300 首 ≈700 KB 会超 NET_JSON_MAX(512 KB)
      *   而整单失败。所以这里按 100 首一页循环，单页响应 ≈250 KB。
      *   max 由调用方给（app_online 一次最多要一两页），到 max 或歌单结束就停。
@@ -343,16 +320,7 @@ esp_err_t online_netease_playlist_page(const char *pl_id, size_t offset,
             return ESP_ERR_INVALID_SIZE;
         }
         char *js = NULL;
-        /*
-         * ★ 瞬时网络错误就**重试这一页**（2026-10 用户报"加载在线歌单有概率失败"）。
-         *
-         * 根因：os_net_api_get_ex() 里用 esp_http_client_perform()，而它的 timeout_ms
-         * 是"两次读到数据之间"的上限 —— 一页 ≈250 KB 的歌单 JSON，在 WiFi 音频/蓝牙
-         * 同时跑的时候会被偶发打满，报 ESP_ERR_HTTP_EAGAIN（日志
-         * `W HTTP_CLIENT: Connection timed out before data was ready!`）。
-         * 这类错误重一次基本就过；非瞬时错误（解析失败、404…）不浪费三次。
-         * 不加延时：失败的请求本身已经耗掉好几秒，立刻重发即可（也免得多引一个头文件）。
-         */
+        /* 瞬时网络错误仅重试当前页。 */
         esp_err_t err = ESP_FAIL;
         for (int attempt = 0; attempt < 3; attempt++) {
             js = NULL;
@@ -411,9 +379,9 @@ esp_err_t online_netease_daily_songs(online_song_t *out, size_t max, size_t *out
     }
     *out_n = 0;
     /*
-     * ★ 先体检 cookie：服务端 util/request.js 里写着
+     * 先体检 cookie：服务端 util/request.js 里写着
      *     if (!processedCookie.MUSIC_U) processedCookie.MUSIC_A = anonymous_token
-     *   —— **没有 MUSIC_U 时不报错，直接按游客返回**。所以"每日推荐还是未登录的"
+     *   —— 没有 MUSIC_U 时不报错，直接按游客返回。所以"每日推荐还是未登录的"
      *   这类现象，答案往往就在这一行日志里。
      */
     ESP_LOGI(TAG, "daily recommend: cookie %s",
@@ -441,21 +409,7 @@ esp_err_t online_netease_daily_songs(online_song_t *out, size_t max, size_t *out
     return err;
 }
 
-/*
- * 播放直链：**带当前登录 CK 请求自建中间件**（NeteaseCloudMusicApi 的 /song/url/v1）。
- *
- * ★ 这是本工程取"播放地址"的**唯一正路**：
- *   以前 meting 的 `type=url` 是**匿名**请求 —— 会员 / 数字专辑歌曲只会下发
- *   **30 秒试听片段**（真机实测 Content-Length 439 KB ≈ 128 kbps 的 27 秒，
- *   元数据时长却是整首 → 曾经把 seek 映射和进度条一起带偏，见 audio_engine_bitrate
- *   里那段说明）。带上账号 CK 之后才是**完整**直链，会员歌能整首听。
- *   ⚠ 2026-11：meting 已下线，**连匿名兜底都没有了** —— 未登录时只能拿到
- *   试听片段（freeTrialInfo 非空），界面会提示"没有完整版权"。
- *
- * 等级：先 `standard`（128 kbps，任何账号都拿得到），拿不到 URL 再试一次
- *   `exhigh`（320 kbps，VIP 有效）—— 有些歌只在更高等级下才有直链。
- *   ⚠ 每次尝试都是一次 HTTP 往返，所以只在**第一次失败**时才多花这一次。
- */
+/* 使用当前账号凭证请求直链，保留会员歌曲的播放权限。 */
 #define NETEASE_URL_LEVEL_1  "standard"
 #define NETEASE_URL_LEVEL_2  "exhigh"
 
@@ -487,15 +441,15 @@ static esp_err_t song_url_try(const char *song_id, const char *level,
     const cJSON *first = cJSON_IsArray(arr) ? arr->child : NULL;
     if (first) {
         /*
-         * ★ 试听片段识别（免费账号 / 无版权时服务端就是这样回的）：
+         * 试听片段识别（免费账号 / 无版权时服务端就是这样回的）：
          *   `freeTrialInfo` 非空 = 这首只给了片段（哪怕 url 是有的）。
          *   把这个事实打出来，用户就知道"该开会员"而不是"播放器坏了"。
          */
         const cJSON *trial = cJSON_GetObjectItemCaseSensitive(first, "freeTrialInfo");
         if (trial && !cJSON_IsNull(trial)) {
             /*
-             * ⚠ 有些网关（含 2026-11 这套增强版的个别中间层）会把 JSON 的 null
-             *   序列化成**字符串 "null"**。cJSON_IsNull 只认真正的 null 字面量，
+             * 有些网关（含 2026-11 这套增强版的个别中间层）会把 JSON 的 null
+             *   序列化成字符串 "null"。cJSON_IsNull 只认真正的 null 字面量，
              *   于是 "null" 会被当成"有试听信息" —— 每一首都会被误判成试听片段。
              *   这里把字符串 "null" 也当成"没有"。
              */
@@ -514,7 +468,7 @@ static esp_err_t song_url_try(const char *song_id, const char *level,
             }
             if (out_dur_ms && cJSON_IsNumber(sz) && cJSON_IsNumber(br) &&
                 br->valuedouble > 0) {
-                /* 总时长 = 字节 × 8 ÷ 码率（这条路上时长是**准确**的，不用再靠墙钟估） */
+                /* 总时长 = 字节 × 8 ÷ 码率（这条路上时长是准确的，不用再靠墙钟估） */
                 *out_dur_ms = (uint32_t)(sz->valuedouble * 8.0 * 1000.0 / br->valuedouble);
             }
             ret = ESP_OK;

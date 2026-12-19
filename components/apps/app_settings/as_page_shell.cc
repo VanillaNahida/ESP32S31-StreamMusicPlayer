@@ -1,14 +1,4 @@
-/*
- * as_page_shell.cc —— 二级页外壳 + 子页描述符 + 跳转
- *
- * 原 app_settings.cc：
- *   - make_page_shell（104–156）→ as_page_shell
- *   - 子页描述符 SUB_WIFI / SUB_BT / SUB_STORAGE（402–414）
- *   - on_switch_row_click（417–428）→ as_on_switch_row_click
- *   - app_settings_open_bt 里的 push 逻辑（2015–2022）→ as_push_subpage
- * 以上全部**逐字搬迁**，只把描述符从文件级 `static const` 改成
- * "函数内 static const + 取地址"（保持静态存储期 ⇒ router 按值拷指针依然安全）。
- */
+/* 二级页外壳 + 子页描述符 + 跳转 */
 #include "as_page_shell.h"
 
 #include <stdbool.h>
@@ -26,7 +16,7 @@ lv_obj_t *as_page_shell(lv_obj_t *scr, const char *title,
                         const char *action_text, lv_event_cb_t action_cb)
 {
     /*
-     * ★ 结构：**标题栏行（固定高）+ body（flex_grow 1，可滚动）** 两个盒子。
+     * 结构：标题栏行（固定高）+ body（flex_grow 1，可滚动） 两个盒子。
      *
      * 为什么不能像以前那样"body 铺满整屏 + 靠 pad_top 把内容推到标题下面"
      * （2026-10 真机照片暴露）：**LVGL 裁剪子对象用的是对象自己的盒子，不算
@@ -66,7 +56,7 @@ lv_obj_t *as_page_shell(lv_obj_t *scr, const char *title,
 
     if (action_text && action_cb) {
         /* 右上角动作按钮：父容器 scr 现在是 flex，位置由 flex 决定，lv_obj_align
-         * 会被布局覆盖 —— 所以给它 FLOATING（LVGL 的 flex **跳过** FLOATING 子对象），
+         * 会被布局覆盖 —— 所以给它 FLOATING（LVGL 的 flex 跳过 FLOATING 子对象），
          * align 才生效。y 偏 (UI_TITLEBAR_H - 按钮高)/2：让它与标题同处栏的中线。 */
         lv_obj_t *a = as_make_flat_btn(scr, action_text, action_cb, NULL);
         lv_obj_add_flag(a, LV_OBJ_FLAG_FLOATING);
@@ -75,7 +65,7 @@ lv_obj_t *as_page_shell(lv_obj_t *scr, const char *title,
     }
 
     /*
-     * ★ 返回键**最后建**，而且**不放进 head**：
+     * 返回键最后建，而且不放进 head：
      *  - 不放进 head：head 只有 UI_TITLEBAR_H 高，会把悬出来的下半截裁掉
      *    （LVGL 默认裁剪子对象）；挂到 scr 上、由 ui_back_button_place() 统一摆到
      *    "圆心压在导航栏下沿"的位置（它自己扣掉 scr 的 padding，落点与其他页一致）。
@@ -90,7 +80,7 @@ lv_obj_t *as_page_shell(lv_obj_t *scr, const char *title,
 }
 
 /*
- * 子页描述：router 的 page_desc_t 里 id/create 是**按值拷贝指针**的，
+ * 子页描述：router 的 page_desc_t 里 id/create 是按值拷贝指针的，
  * 所以这两个成员必须是静态存储期 —— 用静态常量描述符即可。
  * （原来是文件级 `static const subpage_desc_t SUB_*` + 传给 make_switch_row；
  *   现在收进函数里的 static 局部量，存储期不变，只把"谁能看到"收窄成取地址。）

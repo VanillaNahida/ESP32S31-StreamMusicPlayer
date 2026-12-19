@@ -1,10 +1,4 @@
-/*
- * ui_app_registry.h —— 桌面 APP 模块化注册（开发指南 5.8）
- *
- * 每个 APP 用 APP_DESC 描述符声明，由 ui_home 按 order 排序自动铺网格，
- * 超屏分页。要增删 APP 只需增删对应的描述符对象与 ui_core 里的注册调用，
- * 或用 Kconfig 开关裁剪固件。
- */
+/* 桌面 APP 模块化注册（开发指南 5.8） */
 #pragma once
 
 #include "lvgl.h"
@@ -32,7 +26,7 @@ typedef struct app_desc {
     /*
      * 位图图标（可选）：非 NULL 时桌面就用它代替 symbol 文字。
      *
-     * 放在**结构体最后**是刻意的 —— 已有的那些位置初始化
+     * 放在结构体最后是刻意的 —— 已有的那些位置初始化
      * （`{ "music", "音乐", LV_SYMBOL_AUDIO, 0xE8973A, ..., 10, 0 }`）少写这一个成员
      * 会被零初始化成 NULL，于是不用去动每一处描述符，只有真正要用位图的那个
      * 才在末尾补上 `&netease_logo`。

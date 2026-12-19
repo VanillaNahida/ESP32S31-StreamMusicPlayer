@@ -1,27 +1,4 @@
-/*
- * os_media_cache.cc —— 封面 / 歌词（PSRAM 缓存，不落 SD）+ 播放前的轻量准备
- *
- * 逐字搬自原 online_service.cc：
- *   cover_format           1325–1346
- *   online_song_cover_data 1348–1440
- *   online_song_lyrics_data 1446–1495
- *   psram_cache_clear      1764–1774
- *   online_song_prepare_stream 1747–1761
- *   online_song_prepare    1259–1307  ← 见下面的"搬动理由"
- *
- * ★ 与蓝图的差异（唯一一处成规模的调整，其余按 §6.2 执行）：
- *   蓝图把 online_song_prepare() 放在 os_audio_cache.cc、online_song_prepare_stream()
- *   放在 os_stream_url.cc。但这两个函数都是"调用封面/歌词 API + free 掉拷贝"的
- *   编排代码，实现必须 include 本文件的接口；而本文件（封面/歌词）又要
- *   find_cached_audio / audio_cache_trim / http_download。
- *   实测依赖是单向的：编排 → {封面/歌词, 音频缓存}，所以把三个"准备/预热"函数
- *   统一放在本文件，os_audio_cache.h 与 os_stream_url.h 都不必反向依赖媒体缓存，
- *   头文件图无环、职责也更纯（本文件 = "缓存与预热"，不掺 302 解析）。
- *
- * ⚠ 封面/歌词**只进 PSRAM、不落 SD** 的所有权约定见 os_media_cache.h 的表：
- *   online_song_cover_data() 返回的是**调用方所有的 malloc 拷贝**，缓存里那份
- *   永不外发（所以 LRU 淘汰不会踩到正在播的封面）。
- */
+/* 封面和歌词下载及缓存管理。 */
 #include "internal/os_media_cache.h"
 
 #include <stdio.h>
@@ -50,9 +27,9 @@ static os_cache_t s_lrc_cache[LRC_CACHE_MAX];
 static size_t     s_lrc_cache_bytes;
 
 /*
- * 封面格式：**只认文件头魔数**，绝不看 URL 后缀或 Content-Type。
+ * 封面格式：只认文件头魔数，绝不看 URL 后缀或 Content-Type。
  *
- * ★ 平台这两个都会撒谎（2026-10 实测网易云）：
+ * 平台这两个都会撒谎（2026-10 实测网易云）：
  *     URL 后缀 .jpg、Content-Type: image/jpg，实际字节是 PNG。
  *   解码端 media_meta 的 image_to_rgb565() 同样是按魔数分派的（PNG 走 libpng、
  *   其余按 JPEG 走 esp_new_jpeg），所以这里判定一致，不会出现"按后缀选了错的解码器"。
@@ -91,7 +68,7 @@ const char *os_cover_format(const uint8_t *d, size_t n, const char **why)
 #define COVER_GET_ATTEMPTS   2
 
 /*
- * 上次是靠**明文 http** 拿到封面的吗？
+ * 上次是靠明文 http 拿到封面的吗？
  *
  * true 只可能由"https 失败、http 成功"这一条路径置上：之后同一台机器的封面先走
  * 明文，省掉一次注定失败、还要等一个 TLS 往返的 https 尝试。重启归零（重新试 https，
@@ -107,23 +84,7 @@ static esp_err_t cover_fetch(const char *url, uint8_t **raw, size_t *len)
     return ret;
 }
 
-/*
- * 下封面：先试 API 给的地址（通常是 https），失败再试**同一路径的明文 http**。
- *
- * ★ 为什么要换协议再来一次（2026-11 用户报"封面有时候直接不显示"）：
- *   HTTPS 请求会偶发地在握手成功后的**第一次读**就失败，真机日志
- *     I esp-x509-crt-bundle: Certificate validated
- *     E esp-tls-mbedtls: read error :-0x0087        ← = PSA_ERROR_INVALID_ARGUMENT
- *     E transport_base: esp_tls_conn_read error, errno=I/O error
- *     W online: GET failed (ESP_ERR_HTTP_FETCH_HEADER): https://p3.music.126.net/...
- *   失败点是 mbedtls 解 TLS record（走 PSA + ESP 硬件 AES/GCM），不是网络、不是 URL
- *   —— 详见 os_http_client.cc 里 get_err_retryable() 那段。重开连接（http_get_text
- *   内部已重试）有时能好，有时连着撞两次；而网易云封面主机 p*.music.126.net
- *   **同时服务明文**（实测同一路径 http 也是 200 + 同一张 43 KB 图），走明文就把
- *   解密那一段整个绕开。封面只是张缩略图、没有隐私，这个降级是划算的。
- *
- * 返回 ESP_OK 时 *out 是调用方所有（free）的缓冲；否则 *out 为 NULL。
- */
+/* 封面请求失败后尝试同一路径的 HTTP 地址。 */
 static esp_err_t cover_download(uint32_t id, const char *https_url, uint8_t **out, size_t *out_len)
 {
     *out = NULL;
@@ -181,7 +142,7 @@ static esp_err_t cover_download(uint32_t id, const char *https_url, uint8_t **ou
 /*
  * 没有封面地址时，用 `GET /song/detail?ids=<id>` 补一条。
  *
- * ★ 为什么会有"没有封面地址"的歌（2026-11）：
+ * 为什么会有"没有封面地址"的歌（2026-11）：
  *   `/search`（老格式）返回的 album 里只有 `picId`、没有 `picUrl` —— 拼不出封面地址，
  *   于是搜出来的歌 cover_url 为空。`/cloudsearch`（新格式）有 al.picUrl，
  *   但老歌单文件里存下的记录、以及 /search 兜底路径仍然可能缺。
@@ -265,14 +226,14 @@ esp_err_t online_song_cover_data(const online_song_t *song, uint8_t **out, size_
         snprintf(url, sizeof(url), "%s", song->cover_url);
     } else if (song->src == ONLINE_SRC_QQ) {
         /* QQ 的封面地址是抓歌时按 album.mid 拼好的；没有就是真没有，
-         * **不能**拿 QQ 的 songid 去问网易云的 /song/detail（会查到另一首歌）。 */
+         * 不能拿 QQ 的 songid 去问网易云的 /song/detail（会查到另一首歌）。 */
         return ESP_ERR_NOT_FOUND;
     } else if (!cover_from_detail(song->id, url, sizeof(url))) {
         return ESP_ERR_NOT_FOUND;
     }
 
     /*
-     * 拼上服务端缩图参数。**只在原 URL 没有查询串时加** ——
+     * 拼上服务端缩图参数。只在原 URL 没有查询串时加 ——
      * 万一是带签名的 URL，多一个参数会让签名失效（网易云封面链接没有查询串，
      * 这条路是安全的；检测到已有 '?' 就原样用）。
      */
@@ -297,7 +258,7 @@ esp_err_t online_song_cover_data(const online_song_t *song, uint8_t **out, size_
         return (ret == ESP_OK) ? ESP_ERR_NOT_FOUND : ret;
     }
 
-    /* ★ 按魔数认格式（不信后缀、不信 Content-Type），顺便把结果打进日志，
+    /* 按魔数认格式（不信后缀、不信 Content-Type），顺便把结果打进日志，
      * 以后"封面下到了却没显示"一眼就能看出是不是格式/解码的问题。 */
     const char *why = NULL;
     const char *fmt = os_cover_format((const uint8_t *)raw, len, &why);
@@ -332,7 +293,7 @@ esp_err_t online_song_cover_data(const online_song_t *song, uint8_t **out, size_
 }
 
 /*
- * 取歌词原文（两种音源各走各的接口），成功时 *out 是**调用方所有**的 malloc 文本。
+ * 取歌词原文（两种音源各走各的接口），成功时 *out 是调用方所有的 malloc 文本。
  *
  *   网易云  GET /lyric?id=<id>      → {"lrc":{"lyric":"[00:00.000] …"}}
  *   QQ      GET /qq/song/<mid>/lyric → {"data":{"lyric":"[ti:]…\n[00:00.00]…"}}
@@ -403,11 +364,11 @@ static esp_err_t lyric_fetch(const online_song_t *song, char **out, size_t *out_
  * 歌词文本（PSRAM 缓存，不落 SD）。命中缓存直接拷贝；没命中就取，进缓存 + 拷贝。
  * *out 用 free() 释放。
  *
- * ★ 2026-11 改：以前 `song->lrc_url` 指向 meting 的 `?type=lrc`（**纯文本 LRC**），
+ * 2026-11 改：以前 `song->lrc_url` 指向 meting 的 `?type=lrc`（纯文本 LRC），
  *   那个代理已被服务端删除（404）。现在走网易云原生 `GET /lyric?id=<id>`，
  *   返回的是 JSON：
  *     {"lrc":{"version":22,"lyric":"[00:00.000] 作词…\n…"},"tlyric":{…}}
- *   所以要解析出 **lrc.lyric** 这一串再交给播放端（media_meta_lrc_parse 只吃纯文本）。
+ *   所以要解析出 lrc.lyric 这一串再交给播放端（media_meta_lrc_parse 只吃纯文本）。
  *   没有歌词时 lrc.lyric 是空串 → 返回 ESP_ERR_NOT_FOUND（UI 显示"暂无歌词"）。
  */
 esp_err_t online_song_lyrics_data(const online_song_t *song, char **out, size_t *out_len)
@@ -450,7 +411,7 @@ esp_err_t online_song_lyrics_data(const online_song_t *song, char **out, size_t 
         free(text);
         return ESP_ERR_NOT_FOUND;
     }
-    /* ⚠ 先给调用方拷一份、再把 text 交给缓存（os_cache_put 接管所有权，
+    /* 先给调用方拷一份、再把 text 交给缓存（os_cache_put 接管所有权，
      *   槽位拿不到时它会 free(text) —— 反过来写就会从已释放内存里拷贝）。 */
     char *copy = (char *)os_psram_alloc(len + 1);
     if (!copy) {
@@ -477,7 +438,7 @@ void os_media_cache_clear(void)
 }
 
 /*
- * 流式播放前的轻量准备：**只**抓封面与歌词（几十~几百 KB，进 PSRAM 缓存），
+ * 流式播放前的轻量准备：只抓封面与歌词（几十~几百 KB，进 PSRAM 缓存），
  * 不碰音频 —— 音频由播放器边下边播。拷贝随手释放：播放端会再各取一份。
  */
 esp_err_t online_song_prepare_stream(const online_song_t *song)
@@ -523,7 +484,7 @@ esp_err_t online_song_prepare(const online_song_t *song, char *audio_path, size_
 
     if (os_find_cached_audio(key, audio_path, cap)) {
         /*
-         * ★ 缓存体检：老缓存可能是**匿名时代下到的 30 秒试听片段**
+         * 缓存体检：老缓存可能是匿名时代下到的 30 秒试听片段
          *   （2026-10 换"CK 直链优先"之前，会员歌就是这么被下下来的）。
          *   拿服务端这次报的完整大小比一比：明显偏小就作废重下 ——
          *   否则用户会一边"已经登录了"、一边永远听片段。
@@ -550,12 +511,7 @@ esp_err_t online_song_prepare(const online_song_t *song, char *audio_path, size_
         return ESP_ERR_INVALID_STATE;
     }
 
-    /*
-     * ★ 兜底下载是**唯一**会往 SD 写音频的路径，所以这个目录在这里按需创建：
-     *   正常流式播放不会建它（2026-11 用户要求去掉 init 里那次无条件 mkdir，
-     *   见 online_service.cc 的说明）。建不出来只影响这一次兜底下载 ——
-     *   SD 没挂上/写保护时给一句明确日志，别让上层以为已经下好了。
-     */
+    /* 音频缓存目录仅用于需要落盘的下载。 */
     if (os_mkdir_if_needed(ONLINE_AUDIO_DIR) != ESP_OK) {
         ESP_LOGW(TAG, "建 %s 失败（SD 没挂上或只读），兜底下载放弃", ONLINE_AUDIO_DIR);
         return ESP_FAIL;
@@ -567,9 +523,9 @@ esp_err_t online_song_prepare(const online_song_t *song, char *audio_path, size_
     uint8_t sniff[16] = {};
 
     /*
-     * ★ 下载也要走"登录 CK + 中间件"那条正路（online_song_stream_url 内部已经
+     * 下载也要走"登录 CK + 中间件"那条正路（online_song_stream_url 内部已经
      *   优先取 CK 直链）。直接用 `song->audio_url` 的话，会员歌下到的是
-     *   **30 秒试听片段** —— "下载兜底"的 m4a/ogg/opus 与手动缓存都会中招。
+     *   30 秒试听片段 —— "下载兜底"的 m4a/ogg/opus 与手动缓存都会中招。
      *   缓冲取 1024：网易 CDN 的签名直链（含 `?vuutv=…`）实测 200~400 字符，
      *   `online_song_t.audio_url` 只有 320，装不下。
      */

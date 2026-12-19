@@ -3,8 +3,8 @@
  *
  * 对应 bt_service.cc 674–883（bt_send_one_frame / feed_task / bt_service_write_pcm）。
  *
- * ★ 这个模块是"蓝牙通路的节拍来源"：bt_service_write_pcm() 用 200 ms 阻塞发送把
- *   A2DP 链路的实际吞吐回压给解码管线；feed_task 用**带超时的阻塞取**拿 PCM。
+ * 这个模块是"蓝牙通路的节拍来源"：bt_service_write_pcm() 用 200 ms 阻塞发送把
+ *   A2DP 链路的实际吞吐回压给解码管线；feed_task 用带超时的阻塞取拿 PCM。
  *   两处都别"优化"成非阻塞/短睡 —— 那样等于给馈送速率设地板，听感就是一卡一卡。
  */
 #pragma once
@@ -13,7 +13,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
-/* ⚠ FreeRTOS 要求 FreeRTOS.h 必须出现在 stream_buffer.h 之前（否则直接 #error） */
+/* FreeRTOS 要求 FreeRTOS.h 必须出现在 stream_buffer.h 之前（否则直接 #error） */
 #include "freertos/FreeRTOS.h"
 #include "freertos/stream_buffer.h"
 
@@ -36,7 +36,7 @@ extern StreamBufferHandle_t bts_pcm;
 /* 建 PCM 缓冲 + feed 任务（幂等；失败返回 ESP_ERR_NO_MEM） */
 esp_err_t bts_feed_start(void);
 
-/* 删 feed 任务 + 删 PCM 缓冲（deinit 用；**必须先于 bts_audio_close()**） */
+/* 删 feed 任务 + 删 PCM 缓冲（deinit 用；必须先于 bts_audio_close()） */
 void bts_feed_stop(void);
 
 /* 还留着 PCM 缓冲或 feed 任务吗（deinit 的幂等判据用） */

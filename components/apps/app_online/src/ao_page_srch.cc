@@ -1,21 +1,4 @@
-/*
- * ao_page_srch.cc —— 第 2 页「搜索」（历史 / 结果分页 / 输入法交互）
- *
- * 列表内容的三条规则（需求原文）：
- *   - 有搜索结果        → 显示结果（"改为显示搜索结果歌曲列表"）
- *   - 输入框为空且键盘关 → 显示历史（"只有输入框为空并关闭输入法的时候才显示历史"）
- *   - 其它（正在输入）  → 只显示一行提示，别把历史塞在键盘上面
- *
- * ★★ 两条不能动的纪律：
- *   1) **绝不能在 LV_EVENT_DEFOCUSED 里收键盘**（2026-10 用户报"点一下键盘它自己就
- *      收了"）：点键盘按键时焦点会从输入框转到按键对象，输入框收到 DEFOCUSED；
- *      早期版本在那个分支里 ao_ime_hide()，于是"按第一个键，键盘就没了"。
- *      收键盘只有三个入口：空输入按对勾、点列表/空白、离开本页。
- *   2) 进 `ao_srch_do_search()` **之前必须 snprintf 拷一份关键词**：调用方可能传
- *      指向 `online_history_at()` 内部存储的指针，而 `online_history_add()` 会把数组
- *      重排（同一个词提到最前会把后面的整体后移）→ 真机现象是"点某条历史，搜出来的
- *      是另一条"（2026-10 踩过，正好错一位）。
- */
+/* 在线搜索页和结果列表。 */
 #include "lvgl.h"
 
 #include "online_service.h"
@@ -34,13 +17,7 @@ static lv_obj_t *s_srch_hint;    /* 列表上方小标题（历史搜索 / 搜�
 static lv_obj_t *s_srch_clear;   /* 右上角"清除"（只在显示历史时出现） */
 static lv_obj_t *s_srch_list;    /* 历史 / 结果 列表 */
 static bool      s_srch_has_res; /* 列表里是搜索结果(true) 还是历史(false) */
-/*
- * ★ "请求已经发出去、结果还没回来"的中间态。
- * 少了它就会出现用户报的那个怪现象（2026-10）：搜索请求刚发出去时，
- * 为了让结果回来能就地替换，代码先把 s_srch_has_res 置真"占住结果状态"——
- * 可这时列表里还没有任何数据，于是画出来的就是**"没有找到匹配的歌曲"**，
- * 而实际上正在搜。现在这段区间由 s_srch_busy 表示，界面显示"正在搜索…"+转圈。
- */
+/* 请求期间显示加载状态，避免将未返回的结果当作空列表。 */
 static bool      s_srch_busy;
 
 /* 待删除的单条搜索记录（确认框弹出时列表可能已经重建，按下标删就够） */
@@ -90,9 +67,9 @@ static void srch_row_clicked(lv_event_t *e)
         return;
     }
     /*
-     * ★ 必须先拷一份：k 指向 s_hist[] 的内部存储，而 ao_srch_do_search() →
+     * 必须先拷一份：k 指向 s_hist[] 的内部存储，而 ao_srch_do_search() →
      *   online_history_add() 会把数组重排（同一个词"提到最前"会把后面的整体后移）。
-     *   直接带指针进去，等到真正发请求时那个地址上已经是**上一条**记录了 ——
+     *   直接带指针进去，等到真正发请求时那个地址上已经是上一条记录了 ——
      *   真机现象就是"点某条历史，搜出来的是另一条"（2026-10 踩过，正好错一位）。
      */
     char kw[ONLINE_KW_MAX];
@@ -146,7 +123,7 @@ static void srch_clear_confirmed(void *user)
 static void srch_clear_clicked(lv_event_t *e)
 {
     (void)e;
-    /* 清空是"一次性全没了"，必须有二次确认（用户要求） */
+    /* 清空历史前二次确认。 */
     if (online_history_count() == 0) {
         ui_toast("还没有搜索记录", 1200);
         return;
@@ -243,7 +220,7 @@ void ao_srch_rebuild(void)
     for (size_t i = 0; i < n; i++) {
         const char *kw = online_history_at(i);
         lv_obj_t *row = ao_make_row(s_srch_list, LV_SYMBOL_EDIT, 0x3E9E86, kw ? kw : "", NULL);
-        /* ★ 同上：有长按动作的行必须听 SHORT_CLICKED，否则"长按删记录"会顺带搜一次 */
+        /* 同上：有长按动作的行必须听 SHORT_CLICKED，否则"长按删记录"会顺带搜一次 */
         lv_obj_add_event_cb(row, srch_row_clicked, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)i);
         lv_obj_add_event_cb(row, srch_row_long_pressed, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i);
     }
@@ -255,9 +232,9 @@ static void srch_do_search(const char *kw)
         return;
     }
     /*
-     * ★ 咽喉处再拷一份（防御性）：调用方可能传进来指向 s_hist[] 内部的指针，而下面的
+     * 咽喉处再拷一份（防御性）：调用方可能传进来指向 s_hist[] 内部的指针，而下面的
      *   online_history_add() 会 hist_move_to_front() 重排整个数组 —— 不拷的话，
-     *   最后 ao_work_submit() 取到的就是被移动后落在那个地址上的**别的关键词**。
+     *   最后 ao_work_submit() 取到的就是被移动后落在那个地址上的别的关键词。
      */
     char k[ONLINE_KW_MAX];
     snprintf(k, sizeof(k), "%s", kw);
@@ -279,18 +256,7 @@ static void srch_do_search(const char *kw)
     ao_work_submit(OREQ_SEARCH, k);
 }
 
-/*
- * 输入框事件。
- *
- * ★ **绝不能在 LV_EVENT_DEFOCUSED 里收键盘**（2026-10 用户报"点一下键盘它自己就收了"）：
- *   点键盘上的按键时，焦点会从输入框转到那个按键对象上（按键也是可聚焦的 widget），
- *   输入框随即收到 DEFOCUSED —— 早期版本在这个分支里 ao_ime_hide()，
- *   于是"按第一个键，键盘就没了"。
- *   现在收键盘只有三个入口：
- *     1) 输入框为空时按对勾/回车（见 ao_srch_ime_ready）；
- *     2) 点列表/空白区（见 srch_hide_ime_clicked）；
- *     3) 离开本页、或切回"我的歌单"页（online_on_delete / ao_page_show）。
- */
+/* 输入框失焦时不要收键盘，点击候选词也可能引发失焦。 */
 static void srch_ta_event(lv_event_t *e)
 {
     const lv_event_code_t code = lv_event_get_code(e);
@@ -307,7 +273,7 @@ static void srch_ta_event(lv_event_t *e)
 /*
  * 点列表/空白处 → 收起键盘。顺手重画一次：这样"输入框为空 + 键盘已收起"
  * 三个条件齐了，历史记录会自己回来（见 ao_srch_rebuild 的规则）。
- * 只挂在列表上（它是输入框的**兄弟**节点）：点输入框本身不会走到这里。
+ * 只挂在列表上（它是输入框的兄弟节点）：点输入框本身不会走到这里。
  */
 static void srch_hide_ime_clicked(lv_event_t *e)
 {

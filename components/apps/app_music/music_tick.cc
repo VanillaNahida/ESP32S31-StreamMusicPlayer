@@ -1,14 +1,4 @@
-/*
- * music_tick.cc —— 500 ms 常驻心跳：播放状态机主干
- *
- * 搬迁自 app_music.cc 的 1317–1790（原本是一个 474 行的大函数 tick_cb）。
- * 这里按原注释的段落切成 13 个 `tick_*`（外加封面搬运），本体只做调度 ——
- * 行为逐段对应、注释跟着段落一起搬。
- *
- * ★ 这个定时器**开机就建、永不销毁**（见 music_app.cc 的长注释）：
- *   页面只是"显示"，状态机跑在页面之外。所以这里所有碰 UI 的地方都必须容忍
- *   "播放器页不存在"（视图侧的空操作就是原来那一堆 if (s_p_xxx) 的等价形式）。
- */
+/* 定时器在播放器页面关闭后仍运行，更新前检查视图是否存在。 */
 #include "music_player.h"
 
 #include <stdint.h>
@@ -33,7 +23,7 @@ static const char *TAG = "app_music";
 
 static void tick_on_finished(bool done);
 
-/* ------------------------------------------------------------------ tick 各段 */
+/* tick 各段 */
 
 /* #1 来源徽标兜底（本地/在线）：内部有"值没变就直接返回"的判断，每 tick 调也不花钱。
  * 放在最前面：切歌、切队列的路径很多，靠这一处兜住最稳。 */
@@ -84,7 +74,7 @@ static void tick_online_ready(void)
  * （> 3 s）就把进度与歌词对齐过去 —— 否则用户听到的位置和界面显示会一直差着一截，
  * 而且拖一次差一次。
  *
- * ⚠ 现行语义：audio_service_seek_landing_ms() 现在**恒返回 false**（换
+ * 现行语义：audio_service_seek_landing_ms() 现在恒返回 false（换
  *   libs/espaudiocore 之后落点核对机制已退休），所以这里只会一次次递减等待计数、
  *   什么都不做。代码保留是为了将来服务侧再提供落点时不需要重写这段；
  *   不要再按"服务端没按 Range 给数据"那套旧结论去理解它。
@@ -110,20 +100,7 @@ static void tick_seek_landing(void)
     }
 }
 
-/*
- * #4 在线歌缓冲中：把**下载百分比**刷到右栏说明行（需求："缓冲的时候…
- * 显示加载百分比"）。
- *
- * ★ 显示窗口 = 从 set_buffering_hint() 到**真的出声**
- *   （audio_service_output_active）。为什么不用 on_busy 判：
- *   on_busy 只覆盖"解析地址 + 抓封面/歌词"那一段，它在
- *   audio_service_play_uri() 之前就结束了 —— 那时音频的流还没开始，
- *   进度恒为 0，百分比几乎永远显示不出来。而 playing 又太早：
- *   管线一 run() 就是 playing，声音还没出来。所以用"PCM 到过 codec"
- *   这个信号（见 audio_service_output_active 的注释）。
- *   服务端分块传输（没有 Content-Length）时 stream_progress() 返回 false，
- *   那就保持 set_buffering_hint() 写的那句"缓冲中，请稍后..."。
- */
+/* 缓冲期间显示下载进度。 */
 static void tick_buffer_hint(void)
 {
     music_state_t *st = music_state();
@@ -175,7 +152,7 @@ static void tick_consume_events(void)
         st->buf_show = false;
         music_view_player_set_busy(false);
         /*
-         * 在线流媒体：**先怀疑播放地址过期**（网易云 URL 带时间戳 + 签名，放一阵就 403）。
+         * 在线流媒体：先怀疑播放地址过期（网易云 URL 带时间戳 + 签名，放一阵就 403）。
          * 这时重新解析一次地址接着放，而不是把这首歌当"放不了"跳过去 ——
          * 用户点回来听同一首是很自然的操作。
          * 刷新后仍然失败（或已经刷够次数）才走下面的"这首放不了，已跳过"。
@@ -203,12 +180,7 @@ static void tick_consume_events(void)
     tick_on_finished(done);
 }
 
-/*
- * #6 播放结束 → 按模式决定下一首（由 tick_consume_events 调用）。
- *
- * ⚠ 这一步必须**在线/本地分开**（2026-10 用户报"在线单曲循环失效"），
- *   判据与理由见 music_logic.h 的 music_next_action()。
- */
+/* 播放结束后按循环模式选择下一首。 */
 static void tick_on_finished(bool done)
 {
     music_state_t *st = music_state();
@@ -219,13 +191,7 @@ static void tick_on_finished(bool done)
     const bool   repeat_one = (st->play_mode == MUSIC_MODE_ONE && st->index >= 0);
     const size_t local_n    = storage_service_count();
 
-    /*
-     * ★ "提前结束" ≠ 放完（2026-10 用户报：连接被 reset 后卡住/没声音）。
-     *
-     * 判据与理由见 music_logic.h 的 music_is_early_eof()：
-     * 重刷地址 + 从断点续播，而不是跳下一首；单独的 eof_retry 上限防死循环，
-     * 额度只在真换曲时清零。
-     */
+    /* 区分网络中断与自然播放结束。 */
     if (on_queue && music_is_early_eof(st->elapsed_ms, st->dur_ms)) {
         if (st->eof_retry < MUSIC_EARLY_EOF_RETRY_MAX) {
             st->eof_retry++;
@@ -278,7 +244,7 @@ static void tick_watchdog(void)
     music_state_t *st = music_state();
 
     /*
-     * ★ "seek 进行中"期间不介入：`audio_service_seek_ms()` 会清掉出声标志，
+     * "seek 进行中"期间不介入：`audio_service_seek_ms()` 会清掉出声标志，
      *   看门狗看到的就是"声称在播但没 PCM" —— 本地阈值只有 8 s，一次慢一点的定位
      *   （大 FLAC 重新填缓冲）会被误判成"文件解不出来"直接跳过。
      *   出声了就清标志；真卡死超过 MUSIC_SEEK_STALL_MAX_TICKS 才把标志放开交给看门狗兜底。
@@ -307,16 +273,7 @@ static void tick_watchdog(void)
     st->stall_ticks = 0;
     switch (music_watchdog_decide(true, false, false, st->on_mode, 0, st->stall_kicks)) {
     case MUSIC_WD_SKIP_LOCAL:
-        /*
-         * ★ 本地文件也一样会"卡死"（2026-10 用户报：某 FLAC 反复
-         *   `AUD_Dec_Parse: Not found frame in max frame size 3635`，
-         *   解码器**一帧都吐不出来**，但会话状态仍是 RUNNING ——
-         *   界面看着"在播"、没有任何声音、日志还一直刷屏）。
-         *   SD 读很快，这么久没 PCM 只能是这个文件解不出来 → 当"放不了"跳过，
-         *   别无限耗着（以前这里只听在线流，本地这种情况**永远没人管**）。
-         *   注意用 play_next() 而不是 advance_req：后者在单曲循环下会把
-         *   同一个坏文件再放一遍，等于死循环。
-         */
+        /* 本地解码也可能停滞，按播放进度检测超时。 */
         st->fail_streak++;
         ESP_LOGW(TAG, "local file no PCM for %u s (fail streak %d), skip it",
                  (unsigned)(MUSIC_LOCAL_STALL_TICKS * MUSIC_TICK_MS / 1000), st->fail_streak);
@@ -343,9 +300,9 @@ static void tick_watchdog(void)
             audio_service_seek_ms(st->elapsed_ms);   /* resume 不回来就重定位一次 */
         }
         /*
-         * ★ 兜底：pause 成功而 resume 失败时，管线会**停在 PAUSED** ——
+         * 兜底：pause 成功而 resume 失败时，管线会停在 PAUSED ——
          *   现象就是"卡一下之后彻底没声音"，而且看门狗只盯"声称在播"的流
-         *   （is_playing() 为假就不再进这个分支），于是**再也没人来救**。
+         *   （is_playing() 为假就不再进这个分支），于是再也没人来救。
          *   所以踢完不管走哪条路，最后都确认它真的在跑。
          */
         if (!audio_service_is_playing()) {
@@ -357,8 +314,8 @@ static void tick_watchdog(void)
 
     case MUSIC_WD_ESCALATE:
         /*
-         * ★ 踢了 STALL_KICK_MAX 次还是没有 PCM：pause/resume 已经救不回来了。
-         *   最可能的原因是**播放地址失效 / 连接被服务端彻底掐死**（此时底层
+         * 踢了 STALL_KICK_MAX 次还是没有 PCM：pause/resume 已经救不回来了。
+         *   最可能的原因是播放地址失效 / 连接被服务端彻底掐死（此时底层
          *   既不出错也不返回，所以 app 那套错误处理永远收不到事件 —— 这也是
          *   用户看到"彻底没声音"的原因）。
          *   这里主动升级成"重刷地址 + 断点续播"：地址过期会被顺手修掉，
@@ -382,9 +339,9 @@ static void tick_watchdog(void)
 /*
  * #8 墙钟。
  *
- * ★ 只在**真的出声之后**才累加（2026-10 修"歌词与歌曲不同步"）：
+ * 只在真的出声之后才累加（2026-10 修"歌词与歌曲不同步"）：
  *   进度只能靠墙钟累加；而在线歌从 run() 到真正出声之间还有 1~3 秒的缓冲 ——
- *   以前这段时间也被算进 elapsed_ms，于是歌词**整体提前**（缓冲越久偏得越多）。
+ *   以前这段时间也被算进 elapsed_ms，于是歌词整体提前（缓冲越久偏得越多）。
  *   这里加一道 audio_service_output_active()（PCM 真的写到 codec/蓝牙那一刻才为真），
  *   起播前不计时，误差就消失了。顺带把暂停/卡顿期间也排除了。
  */
@@ -401,16 +358,7 @@ static void tick_advance_clock(void)
     st->playing = audio_service_is_playing();
 }
 
-/*
- * #9 在线"断点续播"（2026-10 用户报：CDN 掐断长连接后卡住/没声音）。
- *
- * music_online_url_refresh() 只是重新解析地址，起播是从 0 开始的；真正的续播在这里：
- * 等"总长 + 时长"都就绪（audio_service_seek_supported()），再调 seek_ms() 定位回断点
- * —— 它内部会重新算字节、清 PCM 基准，所以进度条/歌词会跟着对齐。
- *
- * 与下面本地续播（resume_ms）分开写：本地那条依赖 info.bitrate > 0，
- * 而在线流的码率恒为 0，走它只会超时放弃。
- */
+/* 在线连接中断后从已播放位置恢复。 */
 static void tick_resume_online(void)
 {
     music_state_t *st = music_state();
@@ -454,7 +402,7 @@ static void tick_resume_local(void)
     }
     const uint32_t target = st->resume_ms;
     /*
-     * ⚠ 这里**不再**按容器拦（2026-10：原先用"流式容器名单"挡掉了 m4a/ogg/opus 的
+     * 这里不再按容器拦（2026-10：原先用"流式容器名单"挡掉了 m4a/ogg/opus 的
      *   续播，导致这些格式的进度记忆形同虚设）。本地文件都实现了 seek_ms()，
      *   让下面的 `audio_service_seek_ms()` 自己去判；失败就从头放（else 分支）。
      */
@@ -474,9 +422,9 @@ static void tick_resume_local(void)
     }
     st->resume_ms = 0;
     /*
-     * ★ 到期保护（2026-10 真机崩溃之后加，务必保留）。
+     * 到期保护（2026-10 真机崩溃之后加，务必保留）。
      *
-     * 恢复的位置可能**超过文件总长**（进度记忆写的是"当时听到哪"，
+     * 恢复的位置可能超过文件总长（进度记忆写的是"当时听到哪"，
      * 换过文件、文件被换掉、或上次是在末尾附近退出的，都会越界）。
      * 越界时按字节 seek 会正好落到文件尾 → 解码器立刻 EOF → 管线收尾关闭，
      * 而收尾逻辑还会再发一次 seek → 打到已关闭的 IO 上（历史上直接把整机打 panic）。
@@ -535,18 +483,7 @@ static void tick_derive_duration(void)
     }
 }
 
-/* #12b 在线流：采用服务**纠正过**的总时长。
- *
- * 起因（2026-10 用户报"在线 seek 支持还不是很好"）：在线总时长来自元数据，
- * 而网易云对 VIP 歌下发的是 **30 秒试听片段** —— 元数据说 200 s、流里只有 27 s。
- * 后果有三处，全是用户能看到的：
- *   1. 进度条按 200 s 爬，永远走不到头；
- *   2. seek 的时间→字节映射按错误码率算，拖到 50% 落点不对；
- *   3. 「提前结束」判据（`dur > 30s && elapsed + 15s < dur`）把片段正常播完
- *      当成"流被掐断" → 反复重刷地址重连。
- * 服务侧用"已下载 ÷ 已播"实测出真码率后会把 `info.duration_ms` 修正过来
- * （见 audio_engine_bitrate），这里跟它走。
- */
+/* 在线时长以播放服务修正后的值为准。 */
 static void tick_adopt_stream_duration(void)
 {
     music_state_t *st = music_state();
@@ -554,7 +491,7 @@ static void tick_adopt_stream_duration(void)
         return;
     }
     /*
-     * ★ QQ 音乐例外（2026-11）：它的时长来自上游元数据（`interval`），是**准确值**；
+     * QQ 音乐例外（2026-11）：它的时长来自上游元数据（`interval`），是准确值；
      *   而引擎那套"平均码率 × 文件大小"在 VBR 的 M500 文件上会明显偏小
      *   —— 真机日志：`online duration: 192000 -> 138172 ms (stream-derived)`，
      *   进度条与 seek 映射都会跟着错。
@@ -599,7 +536,7 @@ static void tick_refresh_widgets(void)
     }
 }
 
-/* ------------------------------------------------------------------ tick 主干 */
+/* tick 主干 */
 
 void music_player_tick(void)
 {
@@ -621,7 +558,7 @@ void music_player_tick(void)
     music_view_player_cover_pump();
 }
 
-/* ------------------------------------------------------------------ 页面收尾与恢复 */
+/* 页面收尾与恢复 */
 
 void music_player_on_view_destroyed(void)
 {
@@ -649,7 +586,7 @@ void music_router_open_player(void)
 /*
  * 开机恢复上次的曲目与进度（进度记忆）。
  *
- * 只把状态摆好、**不自动出声**：进播放器页就能看到上次那首歌和它的进度，
+ * 只把状态摆好、不自动出声：进播放器页就能看到上次那首歌和它的进度，
  * 按 ▶ 才从记忆位置继续（on_play_pause → start_track_at(index, elapsed_ms)，
  * 真正的字节定位在 tick 里等码率到手后执行）。
  * 断电前的音量则是在 audio_service_init() 里恢复的（不需要 UI）。

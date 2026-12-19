@@ -1,15 +1,4 @@
-/*
- * ao_work.h —— app_online 的**工作线程 + 请求/结果协议**（跨任务边界）
- *
- * 线程模型（照 app_music 的老规矩）：
- *   LVGL 任务只做 UI；HTTP（抓歌单/搜索/下载）全在 online_work 任务里做，
- *   结果写进一组静态槽位 + 一个"完成"标志（s_res_kind），由 200 ms 的 LVGL 定时器
- *   经 ao_work_take() 搬到界面上。
- *
- * ★ 拆分后**跨任务只允许走这两个函数**：ao_work_submit*() / ao_work_take()。
- *   任何外部代码都不许直接碰槽位 —— 顺序一乱就是"结果被覆盖 / 数组泄漏 /
- *   悬垂指针"（见 docs/refactor/04_app_online.md 的风险 R1）。
- */
+/* app_online 的工作线程 + 请求/结果协议（跨任务边界） */
 #pragma once
 
 #include <stdbool.h>
@@ -20,7 +9,7 @@
 #include "ao_common.h"
 
 /*
- * 结果槽位的**一次性快照**。
+ * 结果槽位的一次性快照。
  *
  * 为什么要把所有负载（含 off/want/img/pls）都塞进一个结构体：原来的 on_result()
  * 是"先按 kind 拷一部分到本地、再清槽位"，各种字段散落在不同 case 里；拆文件后
@@ -63,7 +52,7 @@ void ao_work_submit2(int kind, const char *arg, const char *arg2);
 void ao_work_submit3(int kind, const char *arg, const char *arg2, const char *arg3);
 
 /*
- * 取一份结果：**先把负载全拷到 out，再把槽位置空**（顺序不能反 —— 清了才轮到工作
+ * 取一份结果：先把负载全拷到 out，再把槽位置空（顺序不能反 —— 清了才轮到工作
  * 线程发下一份）。槽位空时 out->kind = OREQ_NONE，其余字段已清零。
  */
 void ao_work_take(ao_result_t *out);

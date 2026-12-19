@@ -1,20 +1,4 @@
-/*
- * app_online.cc —— 网易云音乐 / QQ 音乐 APP 的**外壳**
- *
- * 需求对应：
- *   - 添加歌单 ID → 抓取歌单 → **二进制存到 SD**（都在 online_service 里）
- *   - 播放歌单里的在线歌曲：默认**流式播放**，封面/歌词缓存在 **PSRAM**
- *   - 中文拼音输入法搜索
- *   - 歌单/搜索的结果都交给 app_music 当"当前队列"
- *   - 界面照 assets/UIDesign/在线音乐主界面.svg：顶栏 + 四个页签（我的歌单 /
- *     我添加的歌单 / 搜索 / 账号）+ 渐变背景 + 右上角径向光晕
- *
- * 线程模型（照 app_music 的老规矩）：
- *   LVGL 任务只做 UI；HTTP 全在 online_work 任务里做，结果经 200 ms 轮询搬到界面。
- *
- * ★ 版面是**绝对坐标版**（设计稿 800x480）：screen 不留 padding，标题/加号/页签/
- *   宿主全部按设计稿的像素位置摆；换方向编译时靠 UI_PX_W/UI_PX_H 按比例缩放。
- */
+/* 网易云和 QQ 音乐共用的应用入口。 */
 #include "app_online.h"
 
 #include "ui_app_registry.h"
@@ -41,7 +25,7 @@ static const char *TAG = AO_TAG;
 #define D_X(n) UI_PX_W(n)
 #define D_Y(n) UI_PX_H(n)
 
-/* ---------------------------------------------------------------- 页面 */
+/* 页面 */
 
 static void online_on_delete(lv_event_t *e)
 {
@@ -54,12 +38,12 @@ static void online_on_delete(lv_event_t *e)
     ao_qr_close();       /* 二维码浮层挂在 lv_layer_top 上，不随页面销毁，必须显式收掉 */
     /* 二次确认框同样挂在 lv_layer_top 上：退页面时它必须一起消失 */
     ui_ba_confirm_close();
-    /* 拼音键盘和自带键盘挂在 lv_layer_top 上，**不归本页所有**：只收不删 */
+    /* 拼音键盘和自带键盘挂在 lv_layer_top 上，不归本页所有：只收不删 */
     ao_ime_hide();
 
-    /* ★ 返回键的接管必须跟着清掉：否则退出本 APP 之后，
+    /* 返回键的接管必须跟着清掉：否则退出本 APP 之后，
      *   别的页面的返回键还会先问一个已经失效的 handler。
-     * ⚠ 这里**不要**再调 ao_pages_set_detail_mode()：screen 的 DELETE 事件是在
+     * 这里不要再调 ao_pages_set_detail_mode()：screen 的 DELETE 事件是在
      *   子对象已经销毁之后才派发的（LVGL 先删子对象），那时 tabs/title 都是野指针。 */
     ui_back_button_set_handler(NULL);
 
@@ -100,9 +84,9 @@ static bool online_back_handler(void)
 }
 
 /*
- * ★ 返回键接管是**全局单槽**（ui_back_button_set_handler），不属于路由栈。
+ * 返回键接管是全局单槽（ui_back_button_set_handler），不属于路由栈。
  *   本页在歌单详情里点歌 → app_music_open_player() 压入播放器页；如果这时
- *   还留着 online_back_handler，点播放器的返回键会先被它吃掉（把**身后**的
+ *   还留着 online_back_handler，点播放器的返回键会先被它吃掉（把身后的
  *   在线页从详情退回列表），播放器页反而退不掉 —— 用户看到的就是
  *   "退出后回到在线播放主界面，而不是刚才那个歌单"。
  *   所以进/出本页时成对设置/清空：push 播放器页 → on_exit 清掉；
@@ -145,7 +129,7 @@ static lv_obj_t *page_online(void)
     ao_pages_set_chrome(title);
 
     /*
-     * 右上角的「+」（添加歌单 ID 浮层）已按需求**移除**（2026-11 用户："去掉右上角的添加歌单
+     * 右上角的「+」（添加歌单 ID 浮层）已按需求移除（2026-11 用户："去掉右上角的添加歌单
      * 按钮，现在它是没有什么用了"）——歌单都从「我的歌单」里按账号同步下来，这个入口只剩
      * 手工录 ID 一条用途。要加回来：在这里重建按钮 + 挂 ao_modal_open(OREQ_ADD)。
      */
@@ -168,17 +152,17 @@ static lv_obj_t *page_online(void)
     /* ---- 四页的宿主（y=118 起，详情模式会自己上移到 88） ---- */
     lv_obj_t *host = ao_pages_build_host(scr);
 
-    /* ================= 第 0 页：我的歌单 ================= */
+    /* 第 0 页：我的歌单 */
     ao_pages_set_page(0, ao_acct_build(host));
-    /* ================= 第 1 页：我添加的歌单 ================= */
+    /* 第 1 页：我添加的歌单 */
     ao_pages_set_page(1, ao_pl_build(host));
-    /* ================= 第 2 页：搜索 ================= */
+    /* 第 2 页：搜索 */
     ao_pages_set_page(2, ao_srch_build(host));
-    /* ================= 第 3 页：账号（新增） ================= */
+    /* 第 3 页：账号（新增） */
     ao_pages_set_page(3, ao_account_build(host));
 
     /*
-     * ★ 首次定位必须在**整屏跑过一次 layout 之后**：页宽取自 lv_obj_get_width(s_host)，
+     * 首次定位必须在整屏跑过一次 layout 之后：页宽取自 lv_obj_get_width(s_host)，
      *   而 s_host 的宽度是父级的百分比算出来的 —— 没 layout 时宽是 0，几页会叠一起。
      */
     lv_obj_update_layout(scr);
@@ -200,10 +184,10 @@ static lv_obj_t *page_online(void)
     return scr;
 }
 
-/* ---------------------------------------------------------------- 注册 */
+/* 注册 */
 
 /*
- * 两个桌面入口、**同一份页面代码**：
+ * 两个桌面入口、同一份页面代码：
  *   "online"  网易云音乐（order 20，保持原来的位置）
  *   "qqmusic" QQ 音乐（order 21，紧挨着网易云）
  */

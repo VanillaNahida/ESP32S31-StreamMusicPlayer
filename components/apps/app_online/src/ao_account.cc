@@ -1,16 +1,4 @@
-/*
- * ao_account.cc —— 网易云**账号与登录状态机**（纯逻辑，一行 LVGL 都没有）
- *
- * 装的是第 0 页「我的歌单」里跟账号有关的一切：
- *   - "正在看哪一份详情"（每日推荐 / 某个账号歌单）+ 它的分页游标
- *   - 账号信息（昵称）与账号歌单列表的拉取状态、失败退避节流
- *   - 登录成功 / 退出登录 / 判定未登录 时的状态复位
- * 二维码**怎么画**、状态行文字怎么显示在 ao_qr_login.cc；800/801/802/803 怎么走
- * 在 ao_result.cc。
- *
- * 规矩（与 ao_model.cc 一致）：不 include lvgl / ui_*；"现在几点"由调用方用
- * `lv_tick_get()` 传进来（形参名 `now`），本模块自己绝不调 lv_tick_get()。
- */
+/* 网易云账号与登录状态机（纯逻辑，一行 LVGL 都没有） */
 #include "ao_account.h"
 
 #include "ao_provider.h"
@@ -30,21 +18,21 @@ static size_t    s_acct_pls_n;
 /*
  * "正在拉账号歌单/昵称"的中间态 + 失败后的节流重试。
  *
- * ★ 为什么必须能重试（用户 2026-10 报"重启后进在线页，歌单什么的都没加载出来"）：
- *   原先 s_acct_pls_asked 是**一次性**标志 —— 开机后进页面时 Wi-Fi 可能还没连上，
+ * 为什么必须能重试（用户 2026-10 报"重启后进在线页，歌单什么的都没加载出来"）：
+ *   原先 s_acct_pls_asked 是一次性标志 —— 开机后进页面时 Wi-Fi 可能还没连上，
  *   那一次请求失败之后这个标志仍然是 true，poll_cb 里"网络状态变了就重建页面"
  *   也拉不动它，于是整轮开机都停在"还没取到歌单"。现在失败后允许按 5 秒节流重试。
  */
 static bool      s_acct_pls_asked;    /* 已经拉过一次歌单列表 */
 static bool      s_acct_pls_busy;     /* 请求在路上（列表区显示转圈） */
-static uint32_t  s_acct_pls_try_tick; /* 上次请求**结束**的时刻 */
-static uint32_t  s_acct_nick_try_tick;/* 上次取昵称**结束**的时刻 */
+static uint32_t  s_acct_pls_try_tick; /* 上次请求结束的时刻 */
+static uint32_t  s_acct_nick_try_tick;/* 上次取昵称结束的时刻 */
 static uint32_t  s_acct_backoff_ms = ACCT_RETRY_MS;
 static char      s_login_name[64];    /* 已登录账号昵称（空 = 未知/未登录） */
 static char      s_avatar_url[ONLINE_URL_MAX]; /* 已登录账号头像 URL（空 = 未知） */
 static bool      s_acct_asked;        /* 已经拉过一次账号信息（避免反复请求） */
 
-/* ================================================================ 第 0 页详情 */
+/* 第 0 页详情 */
 
 int  ao_acct_page(void)         { return s_acct_page; }
 void ao_acct_page_set(int page) { s_acct_page = page; }
@@ -135,7 +123,7 @@ void ao_daily_loaded(void)
     s_acct_page   = 0;
 }
 
-/* ================================================================ 账号 / 登录 */
+/* 账号 / 登录 */
 
 const char *ao_login_name(void)     { return s_login_name; }
 const char *ao_avatar_url(void)     { return s_avatar_url; }
@@ -152,7 +140,7 @@ online_acct_playlist_t *ao_acct_playlists(size_t *n)
 }
 
 /*
- * 昵称从两个地方来：**NVS 里存的那份**（重启后立刻可用）和 /user/account 的结果。
+ * 昵称从两个地方来：NVS 里存的那份（重启后立刻可用）和 /user/account 的结果。
  * 这里只做"NVS → s_login_name"的补齐，避免每次重画都把界面上的新昵称盖回去。
  */
 void ao_login_name_sync(void)
@@ -218,7 +206,7 @@ void ao_backoff_reset(void)
 void ao_session_end_account(void)
 {
     /* 请求序号/重试节流复位：下次进来重新拉（不能沿用上一轮"问过了"的状态）。
-     * ⚠ 只清这三个标志，**不动 try_tick 与退避间隔** —— 与拆分前逐字一致。 */
+     * 只清这三个标志，不动 try_tick 与退避间隔 —— 与拆分前逐字一致。 */
     s_acct_pls_asked = false;
     s_acct_pls_busy  = false;
     s_acct_asked     = false;
@@ -294,7 +282,7 @@ void ao_account_result(esp_err_t err, const char *nick, uint32_t now)
         ESP_LOGW(TAG, "账号信息无效：cookie 已失效，请重新扫码");
     } else {
         /*
-         * ★ 网络/HTTP 失败**不等于**未登录！cookie 还在 NVS 里，把界面打回未登录
+         * 网络/HTTP 失败不等于未登录！cookie 还在 NVS 里，把界面打回未登录
          *   正是用户看到的"扫码成功后反而没反应"。这里保留登录态，只记日志。
          *   昵称会由 ao_acct_nick_kick_if_needed() 按节流（5 s 起、失败翻倍，
          *   上限 60 s）自动重试（以前这里"问过就不再问"，断网那次失败就让用户名
@@ -361,7 +349,7 @@ void ao_logout_reset(uint32_t now)
     s_acct_asked = true;              /* 退出后别再自动拉账号 */
     s_acct_nick_try_tick = now;
     /*
-     * 退出必须把上一个账号的歌单清干净：否则换账号登录后会先看到**别人的歌单**，
+     * 退出必须把上一个账号的歌单清干净：否则换账号登录后会先看到别人的歌单，
      * 直到新列表回来才刷新 —— 既困惑又不安全。s_acct_pls_asked 一起复位，
      * 保证下次登录会重新拉。
      */
@@ -381,7 +369,7 @@ void ao_logout_reset(uint32_t now)
 /*
  * 账号页重建时读一次"到底登录没有"：未登录就把拉取状态复位（退出/未登录：下次登录
  * 重新拉），昵称也清掉，详情退回列表（否则会停在"载入中"转圈上）。
- * ⚠ 只清 asked/busy/昵称/详情，**不动 try_tick 与页码** —— 与拆分前逐字一致。
+ * 只清 asked/busy/昵称/详情，不动 try_tick 与页码 —— 与拆分前逐字一致。
  */
 void ao_acct_logged_out_view(void)
 {

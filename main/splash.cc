@@ -1,34 +1,4 @@
-/*
- * splash.cc —— 开机启动图（assets/init.jpg）
- *
- * 需求（2026-10 用户）：
- *   "使用 assets/init.jpg 图片作为启动加载初始化图，开机后初始化完屏幕就显示这个
- *    图片和 Toast，Toast 内容为：正在初始化... 初始化完成后，经过一个过渡动画，
- *    加载首页。"
- *
- * 几个刻意的设计：
- *
- * 1. **图片是 JPEG，运行时软解**（不是编译期烘成 C 数组）。本工程没有图片编码工具
- *    （`tools/font/venv` 里没有 PIL，见 AGENTS §9），把 355 KB 的 JPEG 编译成 .c
- *    源码会膨胀到 ~6 MB、还拖慢编译。这里走现成的解码服务
- *    `media_meta_image_mem_rgb565()`（封面那条路用的同一套 JPEG/PNG 解码器），
- *    输出 RGB565 + PSRAM，正好是 LVGL 要的格式。
- *
- * 2. **解码在后台任务里、与后面的初始化并行**（钉在 core 0；core 1 是 LVGL 任务，
- *    别让几百毫秒的软解去抢它的帧）。等屏幕起来时图多半已经好了，于是"屏幕一亮
- *    就是这张图"，中间不会先黑一下再闪出来。
- *
- * 3. **盖在 lv_layer_top() 的最上层**：状态栏 / 返回键 / 首页都在它下面，所以它一
- *    出现就是整屏图。Toast 是**后调**的 —— `ui_toast()` 内部会
- *    `lv_obj_move_foreground()` 把 Toast 提到最前，于是"图在最下面、Toast 在最上面"
- *    自动成立（顺序不能反）。
- *
- * 4. **过渡动画**：初始化完成后，启动图淡出（整棵子树的 opa，见 ui_core 里同一套做法）
- *    同时轻轻上移，露出下面已经建好的首页；动画跑完再删对象、还回那 ~770 KB PSRAM。
- *
- * 5. **两头都兜住**：最短显示 SPLASH_MIN_MS（太快一闪而过像故障），最长
- *    SPLASH_MAX_MS（后台初始化卡住也不能一直盖着首页）。
- */
+/* 启动图覆盖首页，无线初始化结束后淡出。 */
 #include "splash.h"
 
 #include <stdio.h>
@@ -52,7 +22,7 @@ static const char *TAG = "splash";
 
 /*
  * 构建时嵌进来的 JPEG（main/CMakeLists.txt 里 target_add_binary_data ... BINARY
- * RENAME_TO boot_splash_jpg）。BINARY 方式**不会**在末尾补 '\0'，所以长度要用
+ * RENAME_TO boot_splash_jpg）。BINARY 方式不会在末尾补 '\0'，所以长度要用
  * start/end 两个符号相减。
  */
 extern "C" const uint8_t _binary_boot_splash_jpg_start[];
@@ -83,7 +53,7 @@ static uint32_t        s_shown_tick;
 static bool            s_fading;
 static bool            s_decode_started;
 
-/* ---------------------------------------------------------------- 解码（后台任务） */
+/* 解码（后台任务） */
 
 static void splash_decode_task(void *arg)
 {
@@ -95,7 +65,7 @@ static void splash_decode_task(void *arg)
     const int64_t t0 = esp_timer_get_time();
     /*
      * max_dim 传 UI_W(800)：图正好是 800x480，解码器在 `long_side <= max_dim` 时
-     * **不缩放**（media_meta.cc 的判定），所以拿到的是原始分辨率、只做一次解码。
+     * 不缩放（media_meta.cc 的判定），所以拿到的是原始分辨率、只做一次解码。
      */
     esp_err_t err = media_meta_image_mem_rgb565(_binary_boot_splash_jpg_start, len, UI_W,
                                                 &px, &w, &h);
@@ -127,7 +97,7 @@ void boot_splash_decode_start(void)
     }
 }
 
-/* ---------------------------------------------------------------- 显示（LVGL 任务） */
+/* 显示（LVGL 任务） */
 
 /* 当前该贴图的容器：ui_core 起来前是早期 screen，之后是 layer_top 上的浮层 */
 static lv_obj_t *splash_host(void)
@@ -266,16 +236,7 @@ void boot_splash_early_show(void)
     if (s_early_scr || s_scr) {
         return;
     }
-    /*
-     * ⚠⚠ 必须先 ui_font_init()：状态行用的是 UI_FONT_TEXT，而 ui_font_text 是
-     *   ui_font.c:30 那个**运行期才填的可写副本**（原字体在 .rodata，fallback 链要拷
-     *   到可写内存才能串起来）。初始化之前它是**全零的 lv_font_t** → 渲染到文字时
-     *   get_glyph_dsc == NULL → 跳到地址 0：
-     *     Guru Meditation: Core 1 panic'ed (Instruction access fault)
-     *     MEPC 0x00000000 / MCAUSE 0x1 / MTVAL 0x0，栈里只有 lv_font_get_glyph_dsc
-     *   这个坑 ui_font.h 顶部写着"必须先 ui_font_init() 再创建任何标签"。
-     *   函数幂等（只是结构体拷贝 + 串 fallback），ui_core_init() 里再调一次是空操作。
-     */
+    /* 状态行使用分区字体，须先完成 ui_font_init。 */
     ui_font_init();
     /*
      * 独立 screen（lv_obj_create(NULL)）而不是 lv_layer_top() 的浮层：
@@ -372,7 +333,7 @@ void boot_splash_show(void)
     s_tick = lv_timer_create(splash_tick, SPLASH_POLL_MS, NULL);
 
     /*
-     * ⚠ 顺序不能反：Toast 必须**在启动图之后**调 —— ui_toast() 内部会
+     * 顺序不能反：Toast 必须在启动图之后调 —— ui_toast() 内部会
      *   lv_obj_move_foreground() 把自己提到最前，于是"图盖住状态栏、Toast 盖住图"。
      */
     ui_toast("正在初始化...", SPLASH_TOAST_MS);

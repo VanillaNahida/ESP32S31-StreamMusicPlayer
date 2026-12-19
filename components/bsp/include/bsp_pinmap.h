@@ -1,14 +1,4 @@
-/*
- * bsp_pinmap.h —— 板级引脚登记表（ESP32-S31-Korvo-1）
- *
- * 重要：这些宏**只用于文档与日志**。真正生效的引脚全部来自
- * esp_board_manager 的板级配置（components/gen_bmgr_codes/），业务代码
- * **不要**用这些宏去初始化外设，也不要在其它地方硬编码引脚。
- *
- * 数值出处：managed_components/espressif__esp_boards/esp32_s31_korvo_1/
- *           board_peripherals.yaml + board_devices.yaml
- * 与本文件不一致时以板级 YAML 为准。
- */
+/* 板级引脚登记表（ESP32-S31-Korvo-1） */
 #pragma once
 
 /* 音频 I2C（ES8389 控制口） */
@@ -44,5 +34,5 @@
 #define BSP_LED_WS2812_GPIO   (37)
 #define BSP_BOOT_BUTTON_GPIO  (61)
 
-/* 背光：官方板级配置**未定义背光设备**，本板软件无法调背光 */
+/* 背光：官方板级配置未定义背光设备，本板软件无法调背光 */
 #define BSP_BACKLIGHT_UNAVAILABLE  (1)

@@ -1,24 +1,4 @@
-/*
- * ui_gesture.cc —— 手势导航（横屏版）
- *
- * 判定优先级（开发指南 5.7）：
- *   1. 顶部状态栏按下         → 控制中心下拉（跟手）
- *   2. 左边缘 24px 内按下     → 返回（跟手 + 底层页面视差）
- *   3. 其余                   → 交给控件
- *
- * ⚠ 2026-10 需求：**移除右侧左滑功能抽屉**。原来右边缘那条 24px 热区会把所有
- *   "从右边缘往左滑"吃掉（列表横滑、卡片滑动手势全收不到），现在整条右边缘没有
- *   任何热区，触摸直接落给页面控件。
- *
- * 动画层（docs/UI-suggest.md）：手势全部走 ui_spring 常驻弹簧，**没有**
- * "停掉动画 A → 新建动画 B"的第二套代码路径。
- *   拖动中 → ui_spring_hold() 冻结物理，ui_spring_set_value() 由手指驱动；
- *   松手后 → ui_spring_release() 只改 target，位置与速度都连续。
- * 因此任一动画跑到一半时再触摸，都会从**当前**位置/速度被手指接管。
- *
- * 实现方式：在 top layer 上放边缘热区对象（顶部状态栏本身 + 左侧 24px 的
- * 透明条），这样不会拦截页面中部控件的正常触摸。
- */
+/* 屏幕边缘手势和返回导航。 */
 #include "ui_core.h"
 #include "ui_internal.h"
 #include "ui_metrics.h"
@@ -60,11 +40,11 @@ static bool should_commit(int32_t dist, int32_t vel, int32_t span)
  * 只驱动顶层 screen 的 translate_x：
  *   s_spr_back_top   顶层页：0（在位） → UI_W（滑出屏幕）
  *
- * 底层页**不再做视差平移**：它在滑动期间保持静止，LVGL 就不必每帧把下面
+ * 底层页不再做视差平移：它在滑动期间保持静止，LVGL 就不必每帧把下面
  * 那一整屏也重绘一遍。800×480 下这是实打实的一整屏面积，返回手势的跟手感
  * 主要来自顶层页，视觉上几乎看不出差别。
  *
- * **退栈被推迟到弹簧到位回调**（back_settle_cb），这一点是"可打断"的关键：
+ * 退栈被推迟到弹簧到位回调（back_settle_cb），这一点是"可打断"的关键：
  * 在退栈真正发生之前，任何新触摸都能把 target 改回去，页面原路返回。
  */
 
@@ -118,7 +98,7 @@ static void on_press_lost(lv_event_t *e)
     s_mode = G_IDLE;
 }
 
-/* ------------------------------------------------------------------ 返回过渡实现 */
+/* 返回过渡实现 */
 
 static void back_top_apply(float v, void *user)
 {
@@ -203,7 +183,7 @@ static void back_drag_begin(void)
     s_back_phase = BACK_DRAG;
 }
 
-/* 跟手位移。**不要**给 screen 对象设 opacity：对象级 OPA < 255 会让 LVGL
+/* 跟手位移。不要给 screen 对象设 opacity：对象级 OPA < 255 会让 LVGL
  * 为整屏分配中间图层，在本板（framebuffer 已占 PSRAM）代价很大。 */
 static void back_drag(int32_t dx)
 {
@@ -221,7 +201,7 @@ static void back_drag(int32_t dx)
 
 /*
  * 松手收尾：
- *   commit → 顶层页滑出屏，**到位后**才退栈（back_settle_cb）；
+ *   commit → 顶层页滑出屏，到位后才退栈（back_settle_cb）；
  *   cancel → 两层都弹回原位。
  * 只改 target，速度由弹簧继承 → 松手不会"顿一下"。
  */
@@ -306,7 +286,7 @@ static void on_released(lv_event_t *e)
     s_mode = G_IDLE;
 }
 
-/* ------------------------------------------------------------------ 热区对象 */
+/* 热区对象 */
 
 static lv_obj_t *make_edge_strip(lv_obj_t *parent, bool left)
 {
@@ -317,7 +297,7 @@ static lv_obj_t *make_edge_strip(lv_obj_t *parent, bool left)
     lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
     /*
-     * **必须**加 PRESS_LOCK：热区只有 24px 宽，手指横向拖出去后
+     * 必须加 PRESS_LOCK：热区只有 24px 宽，手指横向拖出去后
      * LVGL 会在 PRESSING 阶段重新做 hit-test、发 PRESS_LOST 给本对象，
      * 手势就断了（表现：拖动不跟手、划完才动）。
      * PRESS_LOCK 的语义正是"手指滑出对象也保持按下目标"。
@@ -362,7 +342,7 @@ void ui_gesture_attach(lv_obj_t *status_bar)
     lv_obj_t *top = lv_layer_top();
 
     /* 2) 左边缘 → 返回（跟手 + 视差）。
-     * 右边缘**故意没有热区**：那里原来挂的是功能抽屉，已按需求移除；
+     * 右边缘故意没有热区：那里原来挂的是功能抽屉，已按需求移除；
      * 留着热区会把页面自己的横滑手势全吃掉。 */
     lv_obj_t *left = make_edge_strip(top, true);
     lv_obj_add_event_cb(left, [](lv_event_t *e) { on_pressed(e, G_BACK); },

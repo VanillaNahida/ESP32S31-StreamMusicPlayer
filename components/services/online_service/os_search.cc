@@ -1,20 +1,4 @@
-/*
- * os_search.cc —— 搜索：自建 API 的原生端点 + 本地歌单子串兜底
- *
- * 原文件里的名字：search_local（1065–1110）、online_search（1116–1160）。
- * 关键词的百分号编码（url_encode 1046–1062）搬到了纯逻辑的 os_util.h：os_url_encode()。
- *
- * ★ 2026-11 大改（服务端 API 换代，见 os_state.h 的"在线接口一览"）：
- *   - meting 代理整条被删（/meting/api* 一律 404），所以**不再有 meting 兜底**；
- *   - 首选改成 `/cloudsearch`：返回**新格式**（`ar[]` / `al.picUrl` / `dt`），
- *     搜索结果里天然带封面（老 `/search` 的 album 只有 picId，拼不出封面地址）；
- *   - 次选 `/search`（老格式，artists[]/album）：cloudsearch 被限流或返回空时兜底；
- *   - 最后仍是"扫本地已保存歌单"（没网也能搜）。
- *
- * ⚠ 本地兜底的扫盘循环原来自己抄了一份 pl_load 的读盘逻辑（只校验 magic），
- *   已收敛到 os_pl_format.h 的 os_pl_open_for_scan()/os_pl_read_record()
- *   —— 判据保持"只认 magic"不变（蓝图 R8 的行为面）。
- */
+/* 在线搜索和结果解析。 */
 #include "internal/os_search.h"
 
 #include <stdio.h>
@@ -77,7 +61,7 @@ esp_err_t os_search_local(const char *keyword, online_song_t **out, size_t *coun
  * 打一次搜索接口，把 songs[] 填进 acc。
  *
  * 鉴权是中间件自己的 `Authorization: Bearer <API Key>`（net_auth_hdr()，
- * 值来自 CONFIG_ONLINE_NETEASE_API_TOKEN），**与网易云 CK 无关** ——
+ * 值来自 CONFIG_ONLINE_NETEASE_API_TOKEN），与网易云 CK 无关 ——
  * 所以未登录也能搜（只是结果不带个性化）；登录了就把 CK 一起捎上（X-Netease-Cookie），
  * 服务端会按账号返回更准的结果。
  */

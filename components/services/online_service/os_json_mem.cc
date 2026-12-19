@@ -1,29 +1,4 @@
-/*
- * os_json_mem.cc —— 把 cJSON 的节点内存改到 PSRAM
- *
- * 为什么必须改（2026-11 真机，用户报"重点优化内存占用，不要让 PSRAM 吃灰"）：
- *
- *   cJSON 是"小对象海量"型分配 —— 一个 id / 一个字符串就是一个 cJSON 节点，
- *   sizeof(cJSON) ≈ 64 B。响应文本本身早就走 PSRAM（os_http_client.cc 的 sink），
- *   但节点全走 plain malloc，而 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL(16 KB) 意味着
- *   小于 16 KB 的 malloc 一律落**内部 RAM**：
- *
- *     GET /likelist?uid=...  3 万首喜欢 → 3 万个节点 ≈ 2 MB 内部 RAM 瞬时占用
- *     GET /playlist/detail   500 首歌单 → 同样几十万个小节点
- *
- *   一次解析就能把内部 RAM 抽干，随后（哪怕已经 free）碎片也让这些必失败的分配
- *   雪崩：
- *     E esp-aes: Failed to allocate memory            <- AES DMA 对齐缓冲
- *     E esp-tls-mbedtls: write error :-0x0084
- *     E esp-tls-mbedtls: mbedtls_ssl_setup returned -0x008D   <- -141 内存不足
- *     W wifi:m f null
- *
- *   ⇒ 节点显式走 PSRAM（16 MB，正好用不完），内部 RAM 只做兜底。
- *
- * 线程安全：cJSON_InitHooks() 只写两个全局函数指针，必须在**单线程阶段**调用
- *   （online_service_init 在 app_main 里、任何网络任务之前跑完）。
- *   之后所有 cJSON 分配都走同一套 hooks，不存在跨分配器的混用。
- */
+/* cJSON 分配优先使用 PSRAM，减少内部堆压力。 */
 #include "internal/os_json_mem.h"
 
 #include <stdlib.h>

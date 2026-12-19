@@ -1,25 +1,4 @@
-/*
- * bsp_input.cc —— WS2812 RGB 状态灯 + ADC 分压按键
- *
- * 按键是 GPIO42 上的电阻分压（ADC1 ch0），四档：VOL+ / VOL- / MODE / SET。
- * 采样、去抖、长按计时全部交给板级 adc_button_group 设备（esp_board_manager
- * 内部用官方 iot_button 组件），本文件只做"按键下标 → 逻辑键"的翻译与回调
- * 分发。**不自己写 adc_oneshot**：S31 上手动配 attenuation 会直接 abort
- * （见 skills/工程规范/11_遇到的问题.md F1）。
- *
- * ⚠ 档位与键名的对应关系以**原理图**为准：
- *   原理图 ESP32-S31-Korvo-1 "KEY Array"（VCC_3V3 → R77 10K → 按键 → Rn → GND）：
- *     SW6  R82 1.3K → 3.3*1.3/(10+1.3)  = 0.38 V → VOL+
- *     SW5  R81 3.3K → 3.3*3.3/(10+3.3)  = 0.82 V → VOL-
- *     SW4  R80 6.8K → 3.3*6.8/(10+6.8)  = 1.34 V → MODE
- *     SW3  R79 13K  → 3.3*13/(10+13)    = 1.87 V → SET
- *   而 esp_boards 的 board_devices.yaml 把 label 按电压升序写成了
- *   ["SET","MODE","VOLUME_DOWN","VOLUME_UP"]，即 380mV 当成 SET、
- *   1870mV 当成 VOLUME_UP —— 与原理图正好把 SET/VOL+、MODE/VOL- 弄反。
- *   所以这里**不按 YAML 的 label 反查**，而是按下标映射（下标 = 电压升序）：
- *     0 = VOL+，1 = VOL-，2 = MODE，3 = SET。
- *   若哪天实测发现手上的板子相反，只改下面 k_key_map 一处即可。
- */
+/* 板载指示灯及 ADC 按键。键名由板级配置决定。 */
 #include "bsp.h"
 #include "bsp_internal.h"
 
@@ -49,7 +28,7 @@ static const char *TAG = "bsp_input";
  */
 #define KEY_HOLD_STEP   (6)
 
-/* ---------------------------------------------------------------- RGB LED */
+/* RGB LED */
 
 static led_strip_handle_t s_strip;
 
@@ -94,10 +73,10 @@ esp_err_t bsp_led_off(void)
     return led_strip_clear(s_strip);
 }
 
-/* ---------------------------------------------------------------- ADC 按键 */
+/* ADC 按键 */
 
 /* 下标 = ADC 电压升序（驱动 dev_button_sub_adc_multi.c 就是按 voltage_range 升序建句柄的）。
- * 这张表只在**认不出 YAML label** 时兜底，正常路径走 key_from_label()。 */
+ * 这张表只在认不出 YAML label 时兜底，正常路径走 key_from_label()。 */
 static const bsp_key_t k_key_map[] = {
     BSP_KEY_VOL_UP,
     BSP_KEY_VOL_DOWN,
@@ -105,19 +84,7 @@ static const bsp_key_t k_key_map[] = {
     BSP_KEY_SET,
 };
 
-/*
- * ★ 逻辑键**以板级 YAML 的 `button_labels` 为准**，不再"按下标猜"。
- *
- * 为什么改（2026-10，用户报"VOL_DOWN/VOL_UP 被当成 MODE/SET"）：
- * 原来那张 k_key_map 的依据是文件头注释里那份 label 列表
- * （["SET","MODE","VOLUME_DOWN","VOLUME_UP"]）—— 那是**旧版 esp_boards** 的写法。
- * 现在 managed_components/espressif__esp_boards/esp32_s31_korvo_1/board_devices.yaml 是：
- *     voltage_range: [380, 820, 1180, 1570, 1980, 2410]
- *     button_labels: ["VOLUME_UP","VOLUME_DOWN","SET","PLAY","Mode","REC"]
- * 前提变了，手写的下标表自然错位：下标 2 现在是 SET（代码却叫它 MODE）、
- * 下标 3 是 PLAY（代码叫它 SET），4/5 还会被丢掉（表里只有 4 项）。
- * 所以这里直接读 YAML 的 label 来认键；认不出的（PLAY/REC…）按下标兜底。
- */
+/* 按板级 YAML 的 button_labels 映射逻辑键，数组下标不代表键义。 */
 static bsp_key_t key_from_label(const char *label, uint8_t idx)
 {
     if (label) {

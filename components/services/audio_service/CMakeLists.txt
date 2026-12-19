@@ -1,14 +1,4 @@
-# audio_service —— 播放服务
-#
-# 解码用 libs/espaudiocore（**不是** ESP-GMF / esp_audio_simple_player）：
-#   解码 → PCM ringbuf → esp_asrc 重采样到 48k/16/2 → 扬声器 / 蓝牙 / USB 声卡 / 静音
-#
-# 五个实现文件按职责拆分（对外契约只有 include/audio_service.h）：
-#   audio_service.cc  门面（对外 API、会话锁、事件上报）
-#   audio_engine.cc   espaudiocore 会话与事件
-#   audio_output.cc   输出级 + 重采样 + 时间轴 + 健康度统计
-#   audio_http.cc     在线 HTTP Range 传输（进度/速度/重连）
-#   audio_seek.cc     拖动定位（本地库内 seek / 在线 Range 重开）
+# espaudiocore 解码到 PCM 环形缓冲，输出层统一转换为 48 kHz 双声道 16 bit。
 idf_component_register(
     SRCS
         "audio_service.cc"

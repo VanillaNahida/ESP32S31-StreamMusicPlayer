@@ -1,17 +1,4 @@
-/*
- * ao_account.h —— 网易云**账号与登录状态机**（纯逻辑，不依赖 LVGL）
- *
- * 从 ao_model 里分出来的原因：那一份把"歌单队列/分页/懒加载"和"账号/登录"都装在一起
- * 超过了 600 行的上限；两者本来就是蓝图 §6.3 里分开列的两块可单测逻辑。
- *
- * 本模块负责（**不含二维码绘制** —— 那是 ao_qr_login.cc 的事）：
- *   - 账号信息（昵称）与账号歌单列表的拉取状态 + 失败退避节流
- *   - 第 0 页"正在看哪一份详情"（每日推荐 / 某个账号歌单）与其分页游标
- *   - 登录成功 / 退出登录 / 判定未登录 时的状态复位
- *
- * 与 ao_model 一样的两条规矩：**不 include lvgl / ui_***，时间一律由调用方把
- * `lv_tick_get()` 当参数传进来（形参名统一 `now`）。
- */
+/* 网易云账号与登录状态机（纯逻辑，不依赖 LVGL） */
 #pragma once
 
 #include <stdbool.h>
@@ -21,7 +8,7 @@
 
 #include "ao_common.h"
 
-/* ---------------------------------------------------------------- 第 0 页详情 */
+/* 第 0 页详情 */
 
 /* 账号歌单详情当前页号（页数算法在 ao_model.h 的 ao_acct_page_count） */
 int  ao_acct_page(void);
@@ -55,7 +42,7 @@ void ao_acct_detail_mark_closed(void); /* 只清 detail 标志（online_on_delet
 /* OREQ_DAILY 成功：每日推荐是一整份（33 首左右），不需要懒加载 */
 void ao_daily_loaded(void);
 
-/* ---------------------------------------------------------------- 账号 / 登录 */
+/* 账号 / 登录 */
 
 const char *ao_login_name(void);
 /* 已登录账号头像 URL（空 = 未知/未登录/QQ）。来源：online_netease_avatar() 的 NVS 副本 */
@@ -66,7 +53,7 @@ bool        ao_acct_pls_busy(void);
 online_acct_playlist_t *ao_acct_playlists(size_t *n);
 uint32_t    ao_backoff_ms(void);
 
-/* 昵称从两个地方来：**NVS 里存的那份**（重启后立刻可用）和 /user/account 的结果。
+/* 昵称从两个地方来：NVS 里存的那份（重启后立刻可用）和 /user/account 的结果。
  * 这里只做"NVS → s_login_name"的补齐，避免每次重画都把界面上的新昵称盖回去。 */
 void ao_login_name_sync(void);
 /* 直接写昵称（QQ 的昵称在抓歌单时才拿到） */
@@ -80,7 +67,7 @@ void ao_avatar_clear(void);
 void ao_backoff_update(bool ok);
 /* 重新进页面：重试节奏从头算（失败过也立刻再试） */
 void ao_backoff_reset(void);
-/* online_on_delete()：把"已经拉过吗 / 在途吗"复位（下次进来重新拉），**不动 try_tick** */
+/* online_on_delete()：把"已经拉过吗 / 在途吗"复位（下次进来重新拉），不动 try_tick */
 void ao_session_end_account(void);
 
 /* 账号页的"该发请求了吗"：一次没拉过就拉；失败过就按节流重试
@@ -101,5 +88,5 @@ void ao_login_success_forget(uint32_t now);
 void ao_login_success_pull_account(void);
 /* OREQ_LOGOUT：清昵称 + 清歌单 + 复位拉取状态（换账号后绝不能先看到别人的歌单） */
 void ao_logout_reset(uint32_t now);
-/* 账号页发现"当前判定未登录"：拉取状态复位 + 清昵称 + 退回列表（**不动页码**） */
+/* 账号页发现"当前判定未登录"：拉取状态复位 + 清昵称 + 退回列表（不动页码） */
 void ao_acct_logged_out_view(void);

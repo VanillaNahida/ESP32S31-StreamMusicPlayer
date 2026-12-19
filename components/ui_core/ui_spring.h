@@ -1,20 +1,4 @@
-/*
- * ui_spring.h —— 常驻弹簧动画控制器（ui_core 内部）
- *
- * 按 docs/UI-suggest.md 的建议实现"连续 + 可打断"动画：
- *   **不做"停掉动画 A → 新建动画 B"**，而是常驻一份运动状态
- *   {value, velocity, target}，任何时刻只改 target，由物理继续推进。
- *
- * 这样得到的性质：
- *   - 位置连续：改 target 时从当前 value 出发，不会回跳
- *   - 速度连续：拖动中松手时保留手指速度，不会"顿一下"
- *   - 可打断：动画进行到一半，用户再触摸 → hold() 冻结物理、手指从当前
- *     位置接管；松手 → release() 只改 target
- *   - 不抖动：一个对象一个 spring，不存在两个动画抢同一属性
- *
- * 由一个 16ms 的 lv_timer 统一驱动全部 spring（dt 取真实 tick 差并夹紧，
- * 避免某一帧被 Wi-Fi/Flash 卡住后动画"飞出去"）。
- */
+/* 常驻弹簧动画控制器（ui_core 内部） */
 #pragma once
 
 #include <stdbool.h>
@@ -31,7 +15,7 @@ struct ui_spring;
 typedef struct ui_spring ui_spring_t;
 
 /* 到位回调：弹簧收敛到 target 时调用一次。用于"动画跑完才做的事"
- * （例如返回手势要等页面滑出屏幕后再退栈）。**改 target 会重新武装**，
+ * （例如返回手势要等页面滑出屏幕后再退栈）。改 target 会重新武装，
  * 所以它同时也是"打断后不再触发"的保证。 */
 typedef void (*ui_spring_done_cb)(ui_spring_t *s, void *user);
 

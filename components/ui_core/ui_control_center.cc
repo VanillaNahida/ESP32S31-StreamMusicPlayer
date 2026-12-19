@@ -1,17 +1,4 @@
-/*
- * ui_control_center.cc —— 控制中心（下拉，iOS 药丸风格）
- *
- * 三段式（开发指南 5.6，800x480 横屏）：
- *   行1 连接模块药丸（2x2 圆钮）+ 媒体药丸（封面/歌名/歌手/播放暂停）+ 两个小药丸
- *   行2 两个**横向**药丸滑条：亮度、音量（横屏下纵向改横向）
- *   行3 一排圆形快捷按钮：主界面 / 在线搜索 / 设置 / 息屏
- *
- * 每次打开重新渲染状态（避免陈旧显示）；拖动中只更新填充，不重建控件树。
- *
- * ⚠ 2026-10 需求：**移除右侧左滑功能抽屉**。抽屉那套（第二个弹簧 + 右边缘热区 +
- *   UI_DRAWER_W）整体删掉了；"从右边缘向左滑"现在不再被热区吃掉，直接落给页面
- *   控件（列表横滑等）。控制中心本身不变。
- */
+/* 控制中心（下拉，iOS 药丸风格） */
 #include "ui_core.h"
 #include "ui_internal.h"
 #include "ui_metrics.h"
@@ -43,7 +30,7 @@ static bool       s_muted;
 lv_obj_t *ui_sheet_root(void) { return s_root; }
 bool ui_cc_state(void)        { return s_cc_open; }
 
-/* ------------------------------------------------------------------ 通用小部件 */
+/* 通用小部件 */
 
 static void style_pill(lv_obj_t *o)
 {
@@ -112,7 +99,7 @@ static lv_obj_t *pill_slider(lv_obj_t *parent, const char *symbol, lv_obj_t **fi
     return track;
 }
 
-/* ------------------------------------------------------------------ 交互回调 */
+/* 交互回调 */
 
 static void on_scrim_click(lv_event_t *e)
 {
@@ -129,7 +116,7 @@ static void on_scrim_click(lv_event_t *e)
  *   1) 原来只挂了 LV_EVENT_CLICKED —— LVGL 只在"短按"结束时发 CLICKED，
  *      手指一拖就变成 PRESSING，CLICKED 根本不发，滑条自然纹丝不动；
  *      必须挂 PRESSED + PRESSING 才跟手。
- *   2) 触点要换算到轨道坐标系，必须用 **屏幕绝对坐标** lv_obj_get_coords()，
+ *   2) 触点要换算到轨道坐标系，必须用 屏幕绝对坐标 lv_obj_get_coords()，
  *      不能用 lv_obj_get_x()：后者是相对父对象的 x，而轨道在 flex 布局里
  *      父对象并不在原点，相减得到的是错的比例。
  */
@@ -239,13 +226,13 @@ static void on_cc_any_touch(lv_event_t *e) { (void)e; /* 展开时报告活动�
 
 /* ================================================================== 动画层
  *
- * 按 docs/UI-suggest.md 的建议：**不做"停掉动画 A → 新建动画 B"**，
+ * 按 docs/UI-suggest.md 的建议：不做"停掉动画 A → 新建动画 B"，
  * 而是常驻一个弹簧，任何时刻只改 target，由物理继续推进：
  *
  *   s_spr_cc  值 = 面板 y 坐标   -UI_CC_PANEL_H（关） → 0（开）
  *
  * 位置/速度连续 ⇒ 打断不回跳、松手不顿；遮罩浓淡、可见性、可点性全部由
- * **同一次求值**派生 ⇒ 物理上不可能失配。由此彻底消灭了旧实现里
+ * 同一次求值派生 ⇒ 物理上不可能失配。由此彻底消灭了旧实现里
  * "关闭动画被打断 → 透明遮罩残留吞触摸"的卡死路径。
  */
 
@@ -256,7 +243,7 @@ static bool       s_gesture_suspended;   /* 手势热区当前是否已挂起（
  * 派生视觉的唯一出口：
  *   面板 y 直接取弹簧值；遮罩浓度与可点性取面板的"展开度"。
  *
- * 遮罩必须用 **BG_OPA** 而不是对象级 OPA：对象级 OPA < 255 会让 LVGL 为这个
+ * 遮罩必须用 BG_OPA 而不是对象级 OPA：对象级 OPA < 255 会让 LVGL 为这个
  * 800x480 的全屏对象每帧分配约 750 KB 中间图层（framebuffer 已占 PSRAM）。
  */
 static void sheet_visual_sync(void)
@@ -276,7 +263,7 @@ static void sheet_visual_sync(void)
     if (p > 1.0f) p = 1.0f;
 
     if (p <= 0.001f) {
-        /* 完全关闭：必须**既不可见也不可点**，否则会留下一个透明但仍吞触摸的
+        /* 完全关闭：必须既不可见也不可点，否则会留下一个透明但仍吞触摸的
          * "幽灵遮罩"压在真实 UI 之上，表现就是整个界面卡死。 */
         lv_obj_add_flag(s_scrim, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(s_scrim, LV_OBJ_FLAG_CLICKABLE);
@@ -313,7 +300,7 @@ static void cc_refresh_content(void)
     set_fill(s_vol_fill, s_vol);
 }
 
-/* ------------------------------------------------------------------ 跟手拖动 */
+/* 跟手拖动 */
 
 static bool  s_cc_dragging;
 static float s_cc_drag_base;
@@ -328,7 +315,7 @@ void ui_cc_drag(int dy)
     }
     if (!s_cc_dragging) {
         s_cc_dragging  = true;
-        /* 手指接管：冻结物理，从弹簧**当前**位置出发（这就是"可打断"） */
+        /* 手指接管：冻结物理，从弹簧当前位置出发（这就是"可打断"） */
         ui_spring_hold(&s_spr_cc);
         s_cc_drag_base = ui_spring_value(&s_spr_cc);
         s_cc_open      = true;   /* 拖动期间视为展开：遮罩可见、热区让路 */
@@ -365,7 +352,7 @@ void ui_cc_drag_end(int dy, int vel)
              (double)v, (double)sp, open ? "open" : "close");
 }
 
-/* ------------------------------------------------------------------ 打开 / 关闭 */
+/* 打开 / 关闭 */
 
 /* animate 参数保留只是为了不改动既有调用签名：现在所有运动都交给弹簧，
  * "动画"与"瞬时"的差别只剩弹簧自己走完这一段，不再有第二套代码路径。 */
@@ -387,7 +374,7 @@ void ui_cc_apply_open(bool open, bool animate)
     ESP_LOGD(TAG, "cc %s", open ? "open" : "close");
 }
 
-/* ------------------------------------------------------------------ 构建 */
+/* 构建 */
 
 static lv_obj_t *build_connection_pill(lv_obj_t *parent)
 {

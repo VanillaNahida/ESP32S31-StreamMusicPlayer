@@ -1,27 +1,4 @@
-/*
- * ui_home_bg.cc —— 首页背景图（assets/background.jpg）
- *
- * 需求（2026-10 用户）："将这个 assets/background.jpg 作为主界面背景图"。
- *
- * 实现要点：
- *
- * 1. **图直接当 screen 的背景图**（`bg_image_src`），不额外建一个铺满屏幕的对象：
- *    LVGL 的 bg_image 在 `bg_image_tiled = false` 时按**原尺寸居中**画在对象自己的
- *    区域上（见 lv_draw_rect.c 的 `draw_bg_img`），图正好 800x480 = 整屏，于是天然
- *    满屏；也就不用操心 screen 的 pad_top 会让子对象坐标偏移那件事。
- *
- * 2. **压暗烘进像素**：这张壁纸是亮色天空，而首页的时钟/图标名都是浅色（0xEDE6D8 /
- *    UI_COLOR_FG），直接压上去看不清。解码完在 PSRAM 里一次性把像素乘上暗化系数，
- *    之后只做普通 RGB565 贴图；**不要**再用 `bg_image_recolor_opa` ——
- *    LVGL 对 recolor_opa>0 的图会走 `recolor_only()`（每 4 行一块 malloc + CPU
- *    重着色），每次重绘都重来，是转场/返回动画的主要开销之一。
- *
- * 3. **后台解码**：800x480 的 JPEG 软解要几百毫秒（与启动图同一套 media_meta 解码器）。
- *    解码任务钉 core 0（core 1 是 LVGL），解完按 AGENTS §6 用 `esp_lv_adapter_lock()`
- *    把图贴到首页；首页还没建好（或已经销毁）就先放着，等 ui_home_bg_bind() 那边贴。
- *
- * 4. 像素缓冲**一直留着**（≈770 KB PSRAM）：背景图是常驻的，释放了还得重解。
- */
+/* 首页背景图由构建系统嵌入。 */
 #include "ui_home_bg.h"
 
 #include <stdlib.h>
@@ -45,7 +22,7 @@ extern "C" const uint8_t _binary_home_bg_jpg_end[];
 /*
  * 壁纸压暗程度：0 = 原图（亮色天空，浅色文字看不清），255 = 全黑。
  * ≈47% 是我按"壁纸还看得出、时钟和图标名读得清"取的中间值；嫌暗/嫌亮改这一个数。
- * 这个值现在只在**解码后一次性**使用，不再参与每帧绘制。
+ * 这个值现在只在解码后一次性使用，不再参与每帧绘制。
  */
 #define HOME_BG_DIM_OPA     120
 #define HOME_BG_TASK_STACK  (8 * 1024)   /* 与 app_music 的封面解码任务同量级 */

@@ -1,10 +1,4 @@
-/*
- * os_audio_cache.cc —— SD 音频缓存的命中查找与 LRU 清理
- *
- * 逐字搬自原 online_service.cc（find_cached_audio 1186–1211、
- * audio_cache_trim 1214–1257），只加 os_ 前缀。
- * 扩展名嗅探（ext_from_sniff）搬到了纯逻辑的 os_util.cc：os_ext_from_sniff()。
- */
+/* SD 音频缓存的命中查找与 LRU 清理 */
 #include "internal/os_audio_cache.h"
 
 #include <dirent.h>

@@ -1,6 +1,4 @@
-/*
- * ui_metrics.cc —— 横屏度量自检
- */
+/* ui_metrics.cc —— 横屏度量自检 */
 #include "ui_metrics.h"
 
 #include "esp_log.h"

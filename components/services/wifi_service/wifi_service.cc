@@ -1,15 +1,4 @@
-/*
- * wifi_service.cc —— Wi-Fi STA 服务实现（esp_wifi + esp_netif + esp_event）
- *
- * 职责边界：
- *   - 只做 STA：扫描、连一个 AP、把 (ssid,pass) 存进自己的 NVS、忘记
- *   - 状态变更全在事件回调里写成静态变量，UI 轮询取（回调在 sys_evt 任务，
- *     不许碰 LVGL，也不做重活）
- *   - **扫描结果的处理不放事件回调**：回调只 xTaskNotifyGive 一下，真正的
- *     esp_wifi_scan_get_ap_records + 排序 + 日志在 wifi_evt_task 里做
- *     （见下面 on_wifi_evt 上方的长注释，这是"扫描 Wi-Fi 就崩"的根因）
- *   - 初始化阻塞（netif + wifi start + 自动连），调用方放后台任务
- */
+/* Wi-Fi STA 服务实现（esp_wifi + esp_netif + esp_event） */
 #include "wifi_service.h"
 
 #include <string.h>
@@ -44,16 +33,7 @@ static const char *TAG = "wifi_svc";
 #define WIFI_RETRY_SLOW_MS    60000
 /* 开机首次连接的延时：等 PHY/扫描就绪，见 wifi_service_init() 里的注释 */
 #define WIFI_FIRST_CONNECT_MS 1500
-/*
- * 已连接时刷新 RSSI 的周期。
- *
- * ⚠ 2026-10 用户报"Wi-Fi 图标不会按信号强度自动更新"：根因就是**只在 GOT_IP
- * 那一刻取了一次**（on_ip_evt），之后 s_rssi 永远不变 —— 状态栏只能一直显示
- * "连上瞬间"的那一格。现在由 wifi_rssi_cb 定时重取。
- * 2 s 是折中：RSSI 本身是"最近一个 beacon"的测量值（beacon 间隔通常 100 ms，
- * 驱动内部还在平滑），再密也只是重复读同一个缓存字段；而状态栏本来就是 500 ms
- * 轮询，2 s 已经足够跟手。
- */
+/* 已连接时定期刷新信号强度。 */
 #define WIFI_RSSI_REFRESH_MS  2000
 
 typedef struct {
@@ -107,7 +87,7 @@ static char                 s_conn_ssid[WIFI_SSID_MAX];
 static char                 s_ip[16];
 static volatile int         s_rssi;
 
-/* ---------------------------------------------------------------- NVS 存取 */
+/* NVS 存取 */
 
 static void store_load(void)
 {
@@ -229,35 +209,16 @@ static void refresh_ap_saved_flag(void)
     }
 }
 
-/* ---------------------------------------------------------------- 事件 */
+/* 事件 */
 
 /*
- * 扫描结果缓冲放**静态区**，不要放栈上：
+ * 扫描结果缓冲放静态区，不要放栈上：
  * 一块 wifi_ap_record_t ≈ 72 字节 × 24 ≈ 1.7 KB，谁把它放栈上谁爆栈。
  * 处理只在 wifi_evt_task 一个任务里做，静态缓冲不存在竞争。
  */
 static wifi_ap_record_t s_scan_recs[WIFI_AP_MAX];
 
-/*
- * 扫描结果处理任务。
- *
- * 为什么要把这几行从事件回调里搬出来（这是"扫 Wi-Fi 必崩"的根因）：
- *   esp_event 的事件回调跑在默认事件循环的 **sys_evt** 任务里，它的栈由
- *   CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE 决定（默认 2304 字节，本工程抬到
- *   4096）。除了我们自己的局部变量，回调里还有 WiFi 驱动的帧、以及
- *   esp_log → vfprintf → __flockfile → xQueueTakeMutexRecursive 这一整条打印链
- *   （本身就要几百字节）。实测就是：
- *       Guru Meditation Error: Core 0 panic'ed (Stack protection fault).
- *       Detected in task "sys_evt" at xTaskGetCurrentTaskHandle
- *       #10 on_wifi_evt (...) at wifi_service.cc:169
- *   也就是说"在事件回调里打一条 ESP_LOGI"就足以把 sys_evt 的栈写穿。
- *
- * 现在的分工：
- *   回调（sys_evt）  只置标志 / 通知任务 —— 栈开销接近 0
- *   本任务（4 KB）   取结果、填表、排序、打日志 —— 崩也崩自己
- *
- * 用 ulTaskNotifyTake 而不是队列：通知可以合并，"又扫完一次"重复计数没有意义。
- */
+/* 扫描结果交给工作任务处理，避免耗尽 sys_evt 栈。 */
 static TaskHandle_t s_evt_task;
 
 static void wifi_evt_task(void *arg)
@@ -306,7 +267,7 @@ static void wifi_evt_task(void *arg)
 }
 
 /*
- * Wi-Fi 事件回调（sys_evt 任务）：**只做状态与通知，不做重活、不做格式化打印**。
+ * Wi-Fi 事件回调（sys_evt 任务）：只做状态与通知，不做重活、不做格式化打印。
  * 连接/断开这两条各自只有一次 ESP_LOGx，实测在 4096 字节栈下安全；
  * 扫描那条曾经就是在这里爆的，所以它现在只发通知。
  */
@@ -352,33 +313,20 @@ static esp_err_t wifi_connect_raw(const char *ssid, const char *pass, bool save)
 
 /*
  * 把重试额度补满并退出慢速模式。
- * 只有两种情况该调：**连上了**，或者**用户主动发起连接**（手动点一下不代表
+ * 只有两种情况该调：连上了，或者用户主动发起连接（手动点一下不代表
  * 自动重试也该重新数）。自动重试自己绝不能调 —— 那正是原来无限重连的根因。
  */
 static void wifi_retry_budget_refill(void)
 {
     /*
-     * 快速额度至少够把**每个已保存的网络各试一次**（轮询），
+     * 快速额度至少够把每个已保存的网络各试一次（轮询），
      * 否则存了 8 个网络、额度只有 5 时，排在后面的永远轮不到快速重试。
      */
     s_retry_left = (s_store.count > WIFI_RETRY_MAX) ? (int)s_store.count : WIFI_RETRY_MAX;
     s_retry_slow = false;
 }
 
-/*
- * 自动重试的轮询游标：`s_cred_idx` = **下一次重试**要试的那个已保存凭据的下标。
- *
- * 2026-10 需求（用户："为什么要一直对一个 wifi 重试？不能根据已保存的列表轮询检测吗？"）：
- * 以前 `wifi_retry_cb` 永远重连 `s_conn_ssid` 那一个（开机取的是"最近保存的"），
- * 于是两个网络里只有一个在范围内时，它会 60 秒一次地死磕那个连不上的
- * （日志里刷满 `reason 201`），另一个明明可用却**永远不会被试到**。
- *
- * 现在的语义：
- *   - 发起连接（开机自动连 / 用户点连接）→ `cred_cursor_next()`：游标指向"目标的下一个"，
- *     这样万一它失败了，下一次重试就换一个已保存的；
- *   - 试完一个就往后走一格（`wifi_retry_cb` 里），走完一轮从头再来；
- *   - 连上了 → 游标**指回它自己**（掉线后先重连原来那个，再轮询）。
- */
+/* s_cred_idx 指向下次重试的凭据，失败后轮询已保存网络。 */
 static void cred_cursor_next(const char *ssid)
 {
     if (s_store.count == 0) {
@@ -406,7 +354,7 @@ static void wifi_retry_cb(void *arg)
         return;
     }
     /*
-     * 注意这里**只**判"已经连上"，不能判 WIFI_ST_CONNECTING：
+     * 注意这里只判"已经连上"，不能判 WIFI_ST_CONNECTING：
      * 开机/重新打开开关时我们先把状态置成 CONNECTING 再延时连，
      * 那样判断的话定时器一到就直接 return，等于永远不连（踩过这个坑：
      * 日志里只有 "wifi ready" 之后再无 "got ip"）。
@@ -420,7 +368,7 @@ static void wifi_retry_cb(void *arg)
     if (s_cred_idx >= s_store.count) {
         s_cred_idx = 0;
     }
-    /* ★ 轮询：本次试 s_cred_idx 这个，试完就往后挪一格给下一次重试用 */
+    /* 轮询：本次试 s_cred_idx 这个，试完就往后挪一格给下一次重试用 */
     const wifi_cred_t *c = &s_store.list[s_cred_idx];
     const uint8_t      pos = s_cred_idx;
     s_cred_idx = (uint8_t)((s_cred_idx + 1) % s_store.count);
@@ -434,7 +382,7 @@ static void wifi_retry_cb(void *arg)
                  c->ssid, s_retry_left, (unsigned)(pos + 1), (unsigned)s_store.count);
     }
     /*
-     * ★ 必须走 wifi_connect_raw：以前这里调 wifi_service_connect_saved()，
+     * 必须走 wifi_connect_raw：以前这里调 wifi_service_connect_saved()，
      *   而那个函数会把 s_retry_left 重新补满 —— 于是每重试一次额度就回到 5，
      *   日志里永远是 "4 retry left"，WIFI_RETRY_MAX 完全失效、无限重连。
      */
@@ -467,7 +415,7 @@ static void wifi_retry_arm_ms(uint32_t ms)
  * 掉线/失败后排下一次重试。
  *
  * 两级节奏：前几次 4 秒一次（快速恢复，次数 = max(WIFI_RETRY_MAX, 已保存网络数)，
- * 保证每个已保存的网络都能被快速轮询到一次），用完之后**不放弃**，
+ * 保证每个已保存的网络都能被快速轮询到一次），用完之后不放弃，
  * 转成 1 分钟一次的慢重试（继续轮询）。
  *   - 为什么不能无限快重试：密码错/企业级网络时就是每 4 秒一轮"连接→失败"，
  *     日志被刷满、射频一直忙（以前的实现就是这样：额度被 wifi_service_connect()
@@ -500,7 +448,7 @@ static void on_wifi_evt(void *arg, esp_event_base_t base, int32_t id, void *data
         s_state = WIFI_ST_CONNECTED;
         s_local_leave = 0;      /* 重新连上：之前没被消费的"主动断开"计数作废 */
         /*
-         * 连上了：把轮询游标**指回它自己** —— 下次要是掉线，先重连原来这个
+         * 连上了：把轮询游标指回它自己 —— 下次要是掉线，先重连原来这个
          * （它刚刚还能用），再往后轮询别的已保存网络。
          */
         {
@@ -516,17 +464,7 @@ static void on_wifi_evt(void *arg, esp_event_base_t base, int32_t id, void *data
         const int reason = d ? d->reason : -1;
         s_ip[0] = '\0';
         s_rssi  = 0;
-        /*
-         * ★ ASSOC_LEAVE = "本方要求离开"，是我们自己调 esp_wifi_disconnect() 的产物，
-         *   **不是**连接失败。以前不分原因一律当失败，于是：
-         *     切网络/重试时先 disconnect 再 connect
-         *     → 那个 ASSOC_LEAVE 事件几毫秒后才被 sys_evt 派发
-         *     → 把刚发起的连接当场判成 FAILED 并排下一次重试
-         *     → 4 秒后重复，新连接永远活不过那几毫秒。
-         *   日志特征就是 "connecting to 'X' (save=0)" 之后 6 ms 就
-         *   "connect 'X' failed (密码错/找不到？)" —— 正常的认证/握手失败
-         *   至少要几十到几百毫秒，不可能 6 ms。
-         */
+        /* 主动断开也会产生 ASSOC_LEAVE，切换网络时不要计作连接失败。 */
         if (reason == WIFI_REASON_ASSOC_LEAVE && s_local_leave > 0) {
             s_local_leave = (uint8_t)(s_local_leave - 1);   /* C++26 不允许 volatile++/-- */
             ESP_LOGI(TAG, "left '%s' on request, reason %d (%s)",
@@ -552,12 +490,12 @@ static void on_wifi_evt(void *arg, esp_event_base_t base, int32_t id, void *data
     }
 }
 
-/* ---------------------------------------------------------------- RSSI */
+/* RSSI */
 
 /*
  * 读"当前关联"的信号强度（dBm，负值），成功返回 true。
  *
- * 为什么要有这个函数：`s_rssi` 要能**持续**反映信号，而不是只在连上那一刻取一次
+ * 为什么要有这个函数：`s_rssi` 要能持续反映信号，而不是只在连上那一刻取一次
  * （见下面 wifi_rssi_cb 的说明）。
  */
 static bool wifi_read_rssi(int *out)
@@ -574,7 +512,7 @@ static bool wifi_read_rssi(int *out)
     }
     /*
      * 兜底：AP 记录里带着同一个 last beacon 的 rssi。
-     * ⚠ wifi_ap_record_t ≈72 B，放**静态区**：这条路径也会在 sys_evt / esp_timer
+     * wifi_ap_record_t ≈72 B，放静态区：这条路径也会在 sys_evt / esp_timer
      *   任务里跑，别往它们的小栈上加 72 B（on_ip_evt 里原来就是这么处理的）。
      */
     static wifi_ap_record_t s_ap_rec;
@@ -586,16 +524,7 @@ static bool wifi_read_rssi(int *out)
     return false;
 }
 
-/*
- * 定时把"当前连接"的 RSSI 抄进 s_rssi（状态栏 500 ms 轮询的就是它）。
- *
- * ⚠ 2026-10 用户报"状态栏 Wi-Fi 图标不会按信号强度变化"：根因就在这里 ——
- *   以前只在 IP_EVENT_STA_GOT_IP 那一刻取了一次 RSSI，之后**再没有任何人更新它**，
- *   于是图标永远停在"连上瞬间"的那一格（走到信号很弱的地方也不动）。
- *
- * 读不到（刚连上 / 驱动还在切信道 / 已经掉了）就**保留上一次的值**：
- * 写 0 等于"未知"，UI 那边会画成满格，看着像突然跳到满格。
- */
+/* 定期缓存当前连接的 RSSI，供状态栏读取。 */
 static void wifi_rssi_cb(void *arg)
 {
     (void)arg;
@@ -667,7 +596,7 @@ static void on_ip_evt(void *arg, esp_event_base_t base, int32_t id, void *data)
     sntp_start();
 }
 
-/* ---------------------------------------------------------------- 对外接口 */
+/* 对外接口 */
 
 esp_err_t wifi_service_init(void)
 {
@@ -740,7 +669,7 @@ esp_err_t wifi_service_init(void)
     ESP_LOGI(TAG, "wifi ready, %u saved AP", (unsigned)s_store.count);
 
     /*
-     * RSSI 刷新定时器（2 s）：**必须在 s_ready 之后**再装，回调里会拿它当"现在问
+     * RSSI 刷新定时器（2 s）：必须在 s_ready 之后再装，回调里会拿它当"现在问
      * esp_wifi 是否安全"的判据。装在 init 里、deinit 里停，与 s_retry_timer 一样，
      * 这样"关掉 Wi-Fi 开关"之后不会有个定时器还在戳已经 deinit 的驱动。
      */
@@ -777,7 +706,7 @@ esp_err_t wifi_service_init(void)
 }
 
 /*
- * 关掉 Wi-Fi：**彻底 deinit**，把驱动内存和射频都还回去（需求："不开启就释放资源"）。
+ * 关掉 Wi-Fi：彻底 deinit，把驱动内存和射频都还回去（需求："不开启就释放资源"）。
  * 顺序：先摘事件（避免 deinit 期间回调还往已释放的对象里写）→ 停 SNTP →
  * 停/关 wifi → 销毁 netif → 清所有状态，之后 set_enabled(true) 会重新走一遍 init。
  */
@@ -867,7 +796,7 @@ bool wifi_service_time_ready(void)
     return s_sntp_started && (esp_netif_sntp_sync_wait(0) == ESP_OK);
 }
 
-/* ------------------------------------------------------- 时钟显秒 / 手动校时 */
+/* 时钟显秒 / 手动校时 */
 
 #define CLOCK_NVS_NS    "clock_cfg"
 #define CLOCK_KEY_SECS  "secs"
@@ -959,7 +888,7 @@ esp_err_t wifi_service_scan_start(void)
     }
     s_scanning = true;
     /*
-     * ★ 已连接时**不要**把状态改成 SCANNING（这是"扫描把 WiFi 扫断了"的根因）：
+     * 已连接时不要把状态改成 SCANNING（这是"扫描把 WiFi 扫断了"的根因）：
      *   状态一改，设置页就显示"扫描中… → 未连接"，看起来像链路断了；而扫描
      *   其实不会断开 STA，扫完 s_ip 还在，状态栏又显示"已连接"，前后矛盾。
      *   现在只有空闲/失败态才借用 SCANNING 这个状态做"扫描中"提示。
@@ -974,7 +903,7 @@ esp_err_t wifi_service_scan_start(void)
 /*
  * 真正下发配置并连接。
  *
- * **不碰 s_retry_left** —— 自动重试必须走这条，否则每重试一次额度就被补满
+ * 不碰 s_retry_left —— 自动重试必须走这条，否则每重试一次额度就被补满
  * （见 wifi_retry_cb 里的说明）。对外那两个入口负责"用户主动连 → 补满额度"。
  */
 static esp_err_t wifi_connect_raw(const char *ssid, const char *pass, bool save)

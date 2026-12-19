@@ -1,17 +1,4 @@
-/*
- * os_json.cc —— cJSON 取值与"网易云对象 → online_song_t"的实现
- *
- * 逐字搬自原 online_service.cc，只加 os_ 前缀：
- *   json_find_str   2088–2104
- *   json_find_int   2106–2122
- *   json_id_str     2790–2801
- *   pick_array      2804–2822
- *   song_from_json  2825–2885
- *   fill_songs      2887–2903
- *
- * 依赖只有 cJSON（2026-11：meting 的 parse_songs 删了，psram_alloc / os_util 也就
- * 不需要了 —— 旧的 audio_url/lrc_url 合成逻辑一并移除）。
- */
+/* cJSON 取值与"网易云对象 → online_song_t"的实现 */
 #include "internal/os_json.h"
 
 #include <stdio.h>
@@ -19,7 +6,7 @@
 #include <string.h>
 
 /*
- * 在 JSON 里找字段：**先看最外层，再递归进去**。
+ * 在 JSON 里找字段：先看最外层，再递归进去。
  *
  * 为什么强调"最外层优先"：实测服务端响应里内外层都可能有同名 code ——
  *   /login/qr/key → {"data":{"code":200,"unikey":"…"},"code":200}
@@ -150,11 +137,11 @@ bool os_song_from_json(const cJSON *song, online_song_t *out)
     }
 
     /*
-     * 歌词 / 播放地址都**不在这里填**（2026-11 改）：
+     * 歌词 / 播放地址都不在这里填（2026-11 改）：
      *   - meting 代理已下线，以前合成的 `?type=lrc` 地址会 404；
      *   - 真歌词要 `GET /lyric?id=<id>` 再从 JSON 的 lrc.lyric 里取（见 os_media_cache.cc），
      *     播放直链则按需 `GET /song/url/v1`（见 os_account.cc）。
-     * 所以 online_song_t 里的 audio_url / lrc_url 只是**历史字段**（兼容旧歌单文件），
+     * 所以 online_song_t 里的 audio_url / lrc_url 只是历史字段（兼容旧歌单文件），
      * 新抓到的歌一律留空，由 id 现场换。
      */
     return true;
@@ -178,5 +165,5 @@ esp_err_t os_fill_songs(const cJSON *arr, online_song_t *out, size_t max, size_t
     return cnt ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
-/* ⚠ 2026-11：原 os_parse_songs_json()（解析 meting 的 JSON 数组）已随 meting 下线删除。
+/* 2026-11：原 os_parse_songs_json()（解析 meting 的 JSON 数组）已随 meting 下线删除。
  * 歌单/搜索现在都用网易云原生对象（ar/al/songs[]），走 os_song_from_json()。 */

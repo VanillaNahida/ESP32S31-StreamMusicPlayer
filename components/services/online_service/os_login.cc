@@ -1,31 +1,4 @@
-/*
- * os_login.cc —— 登录态：cookie（内置 / NVS / 压缩）+ 昵称 + 扫码三接口 + 登出
- *
- * 逐字搬自原 online_service.cc：
- *   cookie_pick               2202–2239（内置 cookie 的条件编译块内）
- *   net_cookie_builtin_load   2246–2266 / 2274–2277（两份 #if/#else 实现）
- *   net_cookie_load           2281–2319
- *   cookie_compact            2332–2432
- *   net_cookie_save           2434–2456
- *   online_netease_logged_in  2458–2462
- *   online_netease_cookie_reload 2472–2481
- *   nvs_load_nick             2485–2501
- *   online_netease_nickname(_set) 2503–2541
- *   online_netease_cookie     2543–2547
- *   online_netease_logout     2549–2559
- *   online_netease_qr_key     2627–2663
- *   online_netease_qr_create  2665–2732
- *   online_netease_qr_poll    2734–2780
- *
- * ⚠ 三处"别搬错"的地方：
- *   1) cookie_pick 从"内置 cookie"的 #if 块里**提出来**成公共静态函数：它本身是
- *      纯逻辑，与 ONLINE_NCM_CK_BUILTIN 无关；提出来后 `#else` 桩里那份不退化的
- *      行为与原来完全一致（原桩不使用它）。同时它现在能被 host 单测直接调到。
- *   2) cookie_compact 的 `static char pairs[12][1024]`（~12 KB）与文件级
- *      `s_cookie_compact[2048]` **必须留在 static**：注释 2345–2349 记录了
- *      放栈上导致 `Stack protection fault` 的真机事故。
- *   3) 扫码轮询路径**必须带 timestamp**，否则服务端缓存第一次的 801（见函数注释）。
- */
+/* 账号凭证加载、登录与持久化。 */
 #include "internal/os_login.h"
 
 #include <stdio.h>
@@ -64,20 +37,7 @@ static bool s_net_nick_loaded;
 static char s_net_avatar[ONLINE_URL_MAX];
 static bool s_net_avatar_loaded;
 
-/* ------------------------------------------------- 内置 cookie（免扫码登录）
- *
- * 来源：CONFIG_ONLINE_NETEASE_CK_FILE（**相对工程根目录**的路径，默认
- *       assets/ncm-ck.txt），由 components/services/online_service/CMakeLists.txt
- *       在配置阶段以 EMBED(TEXT) 编进固件 —— TEXT 会在末尾补 '\0'，于是
- *       _binary_ncm_ck_builtin_start 可以直接当 C 字符串用。
- *
- * 三种情况都**不启用**：Kconfig 留空 / 文件不存在 / 文件里没有 MUSIC_U。
- * 那时 ONLINE_NCM_CK_BUILTIN 未定义，代码走的就是"没有这个功能"的老路
- * （扫码登录 + NVS 里存的 cookie），不报错也不提示。
- *
- * 地位：**扫码登录的替代品，不是替代登录态**。NVS 里有扫码存下来的 cookie 时
- *       以 NVS 为准（那是账号真实登录出来的，比固件里烘死的更新）。
- */
+/* 内置登录凭证由构建系统从 CONFIG_ONLINE_NETEASE_CK_FILE 指定的项目相对路径嵌入。 */
 #if defined(ONLINE_NCM_CK_BUILTIN)
 
 #ifdef __cplusplus
@@ -94,7 +54,7 @@ extern const char _binary_ncm_ck_builtin_start[];   /* 由 .S 提供，C 符号�
  * 从原始 cookie 串里挑出名字为 name 的那一段（`NAME=VALUE`），拷进 out。
  * 返回写入长度（0 = 没找到）。cap > 0 时 out 一定是合法的 NUL 结尾串。
  *
- * 为什么不复用 cookie_compact()：它把**所有**非属性项都塞进 pairs[12]，
+ * 为什么不复用 cookie_compact()：它把所有非属性项都塞进 pairs[12]，
  * 而浏览器导出的 cookie 串有二十多项、真正的 MUSIC_U 往往排在很后面 ——
  * 12 个槽位根本轮不到它，结果就是"内置了 cookie 却仍然匿名"。
  * 这里按名字精确提取，与项数和顺序都无关。
@@ -276,9 +236,9 @@ void os_cookie_load(void)
  *
  * 规则：
  *   - 按 ';' 切段、两端 trim；
- *   - 只保留含 '=' 且名字**不是属性**的段（属性：Max-Age/Expires/Path/Domain/
+ *   - 只保留含 '=' 且名字不是属性的段（属性：Max-Age/Expires/Path/Domain/
  *     Secure/HttpOnly/SameSite/Version）；
- *   - **同名只留最后一个**（Set-Cookie 列表里后面的才是最新的；旧实现不敢去重，
+ *   - 同名只留最后一个（Set-Cookie 列表里后面的才是最新的；旧实现不敢去重，
  *     于是同一个名字带不同 Path 重复了七八次，白白撑爆 URL）；
  *   - 结果是可直接放进 X-Netease-Cookie 请求头的压缩形式，通常 200~400 字节。
  */
@@ -295,7 +255,7 @@ void os_cookie_compact(const char *raw, char *out, size_t cap)
     static const char *const attrs[] = {"max-age", "expires", "path", "domain",
                                         "secure", "httponly", "samesite", "version"};
     /*
-     * ★ static 而不是栈上：24×160 = 3840 B。原先直接开在工作线程（栈只有 4 KB）上，
+     * static 而不是栈上：24×160 = 3840 B。原先直接开在工作线程（栈只有 4 KB）上，
      *   叠加 net_cookie_save 里那 1 KB 缓冲就爆栈 —— 真机现象是点「扫码登录」后
      *   Guru Meditation (Stack protection fault)，崩在 snprintf 里。
      * 调用方只有工作线程（单线程），static 安全。
@@ -353,7 +313,7 @@ void os_cookie_compact(const char *raw, char *out, size_t cap)
 
     size_t used = 0;
     /*
-     * 输出顺序：**先把 MUSIC_U / __csrf 放最前**，再放其余。
+     * 输出顺序：先把 MUSIC_U / __csrf 放最前，再放其余。
      * 万一后面还要按缓冲截断，至少认证 cookie 一定在 —— 这是"宁缺其他、不丢认证"。
      */
     static const char *const prio[] = {"MUSIC_U=", "__csrf="};
@@ -439,7 +399,7 @@ esp_err_t online_netease_cookie_reload(void)
     return s_net_logged_in ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
-/* ---------------------------------------------------------------- 昵称（NVS） */
+/* 昵称（NVS） */
 
 void os_nick_load(void)
 {
@@ -499,7 +459,7 @@ esp_err_t online_netease_nickname_set(const char *name)
     return err;
 }
 
-/* ---------------------------------------------------------------- 头像 URL（NVS） */
+/* 头像 URL（NVS） */
 
 void os_avatar_load(void)
 {
@@ -604,11 +564,11 @@ esp_err_t online_netease_qr_key(char *out_key, size_t cap)
     out_key[0] = '\0';
     char *js = NULL;
     /*
-     * ★ 请求参数必须和官方网页端 public/qrlogin.html 完全一致，否则会"永远 801"：
+     * 请求参数必须和官方网页端 public/qrlogin.html 完全一致，否则会"永远 801"：
      *   /login/qr/key?timestamp=<ms>
      *   /login/qr/create?key=<k>&platform=web&qrimg=true&timestamp=<ms>&ua=ESP32-S31-Korvo-1
      *   /login/qr/check?key=<k>&timestamp=<ms>&ua=ESP32-S31-Korvo-1     ← 少了 timestamp 就会拿到
-     *                                                        **缓存的 801**，手机确认了也不变
+     *                                                        缓存的 801，手机确认了也不变
      */
     char path[64];
     snprintf(path, sizeof(path), "/login/qr/key?timestamp=%lld&ua=ESP32-S31-Korvo-1",
@@ -708,12 +668,7 @@ esp_err_t online_netease_qr_poll(const char *key, int *out_code)
     if (!key || !key[0] || !out_code) {
         return ESP_ERR_INVALID_ARG;
     }
-    /*
-     * ★★ 这里**必须**带 timestamp：少了它，每次轮询请求完全相同，服务端会把第一次的
-     *    801（等待扫码）**缓存着反复返回** —— 手机扫码并确认了，界面还是"等待扫码"，
-     *    而且日志一切正常（这就是 2026-10 用户报的那个现象）。官方网页端也是这么发的：
-     *    /login/qr/check?key=<k>&timestamp=<ms>&ua=ESP32-S31-Korvo-1
-     */
+    /* 轮询时附加时间戳，避免复用缓存响应。 */
     char path[192];
     int n = snprintf(path, sizeof(path), "/login/qr/check?key=%s&timestamp=%lld&ua=ESP32-S31-Korvo-1",
                      key, (long long)(esp_timer_get_time() / 1000));

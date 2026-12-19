@@ -1,35 +1,4 @@
-/*
- * ui_font.c —— 从 fonts 分区 mmap 加载位图字体，并串成 fallback 链
- *
- * 背景
- * ----
- * 五个预渲染的 LVGL 位图字体（sc16 / sc22 / jp1 / jp2 / dict16）合计约
- * 2.73 MB 常量数据。以前它们以 .c 数组的形式**编进 app**，把 12.31 MB 的
- * app 槽挤得只剩几十 KB。现在字体放在独立的 fonts 分区（partitions.csv），
- * 运行时用 esp_partition_mmap() 映射成只读指针：
- *
- *   - app 里不再有字形位图，app 小了 ~2.73 MB；
- *   - 字体数据**不复制到 RAM**：lv_font_fmt_txt_glyph_dsc_t / glyph_bitmap
- *     直接指在 flash 映射区，只额外 malloc 几 KB 的 cmap 表；
- *   - 换字体只重烧 fonts 分区（idf.py flash 会自动带上，见 CMakeLists.txt）。
- *
- * 字体镜像是 tools/font/pack_fonts.py 从 lv_font_conv 生成的 .c 里抽数据
- * 打成的 blob（格式见那个脚本顶部的说明）。blob 里的表都按 4/16 字节对齐，
- * 这里只做边界/CRC/布局校验，然后把指针接起来。
- *
- * 为什么不用 lv_binfont_create()
- * ------------------------------
- * LVGL 自带的 .bin 加载器会把整个字体解析并**复制到堆**（glyph_bitmap /
- * glyph_dsc / cmaps 全 malloc），既花 ~2.7 MB PSRAM 又要几百毫秒 —— 和
- * "mmap 直接用"的目标相反，所以这里自己接结构体。
- *
- * 约束
- * ----
- *   - 必须**先 ui_font_init()** 再创建任何标签；在那之前 ui_font_text /
- *     ui_font_title22 是全零，拿它渲染会崩（见 include/ui_font.h）。
- *   - blob 的 glyph_dsc 布局必须与固件的 CONFIG_LV_FONT_FMT_TXT_LARGE 一致；
- *     不一致时这里会报错并退回 LVGL 默认字体，不会画成乱码。
- */
+/* 从 fonts 分区映射字形数据。字体使用期间必须保留映射。 */
 #include "ui_font.h"
 
 #include <stdbool.h>

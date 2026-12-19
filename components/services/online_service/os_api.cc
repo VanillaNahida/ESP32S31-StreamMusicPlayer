@@ -1,18 +1,4 @@
-/*
- * os_api.cc —— 自建 API 服务：带 cookie 的 GET（base 地址见 os_account.cc）
- *
- * 逐字搬自原 online_service.cc 的 net_api_get_ex / net_api_get（2571–2625），
- * 只加了 os_ 前缀；`s_last_err` 的读取换成 os_state_last_error()。
- * 依赖：os_http_client（http_get_text_hdr）+ os_login（cookie 懒加载/重读）。
- *
- * ★ 2026-11 服务端策略变更（参考工程 src/platform/http/netease-cookie.js）：
- *   cookie **不再接受查询串** `?cookie=…`（会被 400 拒绝），只认请求头
- *   `X-Netease-Cookie: NAME=VALUE; NAME=VALUE`。所以这里不再做百分号编码、
- *   也不再往 URL 后面拼参数，整串交给 http_get_text_hdr()（它只在自家 base 上加头）。
- *
- *   cookie 仍然只发"压缩后"的那串（MUSIC_U / __csrf 等白名单项，~1 KB，
- *   见 os_login.cc 的 os_cookie_compact），不把浏览器那 3.8 KB 全发出去。
- */
+/* 自建 API 的认证请求。 */
 #include "internal/os_api.h"
 
 #include <stdio.h>
@@ -45,7 +31,7 @@ esp_err_t os_net_api_get_ex(const char *path, bool with_cookie, char **out_json)
     const char *ck = NULL;
     if (with_cookie) {
         /*
-         * ★ 发账号类请求前再确认一次登录态：cookie 现在存 NVS，若内存尚未加载
+         * 发账号类请求前再确认一次登录态：cookie 现在存 NVS，若内存尚未加载
          *   而 NVS 里已有凭证（或刚在别处写入），先补读一次；没有才按游客发。
          *   服务端"没有 MUSIC_U 就按游客返回"，不会报错，所以这里要兜住。
          */

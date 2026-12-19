@@ -1,21 +1,4 @@
-/*
- * os_qq.h —— QQ 音乐的内部实现共用件：凭证（NVS + base64 头）+ 带凭证的请求
- *
- * 对外契约在 online_service.h 的「QQ 音乐」一节；这里只放"两个 .cc 都要看"的东西。
- *
- * ★ 凭证怎么放（安全性 / 可恢复性）：
- *   - 整份 JSON（服务端 /qq/login/qrcode/qq/status 里 data.credential）**原样**存 NVS
- *     的单条字符串（QQ_CRED_MAX 上限），开机即可用，不需要联网校验；
- *   - 请求时 base64 成 "X-QQMusic-Credential"（并带 "-Encoding: base64"，
- *     服务端 parser 只在这个头说 base64 时才解码，见 ncm-api 的 qq-credential.js）；
- *   - 刷新策略（docs/qq-provider.md §3.2）：**临期 10% 才刷**、串行、成功先落盘。
- *     每次开机都刷等于拿网络 + 风控赌一次，没必要。
- *
- * ★ 401 的处理：http_get_hops() 对非 200 一律丢 body，只留 "服务器返回 HTTP %d"
- *   这句话（见 os_http_client.cc）。所以这里从 last_error 里认 401/403，置一个
- *   "凭证已失效"标志交给调用方映射成 ESP_ERR_INVALID_STATE（UI 提示重新扫码），
- *   但**不擅自删除凭证** —— 一次网络抖动或服务端 502 不该让用户重新扫码。
- */
+/* QQ 音乐凭证和请求辅助接口。 */
 #pragma once
 
 #include <stdbool.h>
@@ -45,7 +28,7 @@ extern "C" {
 #define QQ_NVS_KEY_CRED    "qqcred"
 #define QQ_NVS_KEY_NICK    "qqnick"
 
-/* ---------------------------------------------------------------- 凭证 */
+/* 凭证 */
 
 /* 懒加载 NVS 里的凭证。返回是否已登录（有 musicid + musickey）。 */
 bool os_qq_cred_load(void);
@@ -69,7 +52,7 @@ bool os_qq_cred_expired(void);
 /* 临期则刷新（成功会落盘）。返回 ESP_OK / ESP_ERR_NOT_FOUND（不需要）/ 失败原因 */
 esp_err_t os_qq_refresh_if_needed(void);
 
-/* ---------------------------------------------------------------- 请求 */
+/* 请求 */
 
 /*
  * 带凭证的 GET / POST（path 以 /qq 开头，例如 "/qq/search/general_search?keyword=…"）。
@@ -85,7 +68,7 @@ esp_err_t os_qq_post(const char *path, bool with_cred, char **out_json);
  */
 esp_err_t os_qq_map_err(esp_err_t err);
 
-/* ---------------------------------------------------------------- JSON 纯逻辑 */
+/* JSON 纯逻辑 */
 
 /* 响应壳里的 data 对象（没有就返回 NULL） */
 const cJSON *os_qq_data(const cJSON *root);

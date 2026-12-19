@@ -1,21 +1,4 @@
-/*
- * os_pl_format.h —— 歌单二进制文件的格式契约 + 编解码（纯内存 pack/unpack）
- *
- * 二进制歌单文件格式（定长，方便直接 mmap/定点读写，也符合"二进制保存"的需求）：
- *   struct online_pl_hdr_t { uint32_t magic; uint32_t version; uint32_t count; uint32_t rsv; }
- *   紧接着 count 条 online_rec_t（定长 **1252** 字节）
- * 小端（ESP32 本身就是小端，不做额外字节序转换）。无 CRC、无文件长度字段。
- *
- * 路径：/sdcard/online/pl_<歌单ID>.bin（os_pl_path()）
- *
- * ⚠ 文档漂移（原文件头注释第 6 行写"定长 896 字节"）：实际
- *   4+128+96+320+320+320+64 = **1252**，896 应是早期 ONLINE_URL_MAX 更小时的残留。
- *   本文件用 _Static_assert 把真实布局钉死；改 ONLINE_*_MAX 会立刻编译失败
- *   （否则旧文件会**静默**读不出来 —— 头部只校验 magic/version）。
- *
- * 原文件里的名字：online_rec_t / online_pl_hdr_t（118–133）、pl_save（811–848）、
- * pl_load（851–899）；search_local（1076–1101）里那套重复的读盘循环也收敛到这里。
- */
+/* 歌单二进制格式。读写端须保持字段布局和版本一致。 */
 #pragma once
 
 #include <stdbool.h>
@@ -62,7 +45,7 @@ _Static_assert(sizeof(online_pl_hdr_t) == 16, "online_pl_hdr_t 布局变了");
 /* 歌单文件路径：/sdcard/online/pl_<id>.bin */
 void os_pl_path(const char *id, char *out, size_t cap);
 
-/* 把内存里的歌曲数组写成二进制文件（**非原子**，任一步失败即 unlink 后返回失败） */
+/* 把内存里的歌曲数组写成二进制文件（非原子，任一步失败即 unlink 后返回失败） */
 esp_err_t os_pl_save(const char *id, const online_song_t *songs, size_t count);
 
 /* 读二进制文件到内存数组（头部校验 + 空标题记录跳过压紧）。
@@ -73,8 +56,8 @@ esp_err_t os_pl_load(const char *id, online_song_t **out, size_t *out_count);
 void os_pl_rec_to_song(const online_rec_t *rec, online_song_t *out);
 
 /*
- * 打开歌单文件、读头并校验。**失败返回 NULL**（文件不存在 / 头不合法）。
- * ⚠ 只校验 magic + version + 1 ≤ count ≤ 5000：与老 pl_load 的判据一致，
+ * 打开歌单文件、读头并校验。失败返回 NULL（文件不存在 / 头不合法）。
+ * 只校验 magic + version + 1 ≤ count ≤ 5000：与老 pl_load 的判据一致，
  *   而老的 search_local 只校验 magic —— 见 os_pl_open_for_scan()。
  */
 FILE *os_pl_open(const char *id);

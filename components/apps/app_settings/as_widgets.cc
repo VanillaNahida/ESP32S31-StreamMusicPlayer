@@ -1,9 +1,4 @@
-/*
- * as_widgets.cc —— 设置页通用控件工厂
- *
- * 原 app_settings.cc 58–246 行的"公共部件" + 540–550 的 label_set_if_changed，
- * **逐字搬迁**（注释一并搬），只把函数名加了 `as_` 前缀以免和别处撞名。
- */
+/* 设置页通用控件工厂 */
 #include "as_widgets.h"
 
 #include <stdlib.h>
@@ -12,7 +7,7 @@
 #include "ui_core.h"
 #include "ui_metrics.h"
 
-/* ------------------------------------------------------------------ 公共部件 */
+/* 公共部件 */
 
 lv_obj_t *as_make_screen(void)
 {
@@ -96,7 +91,7 @@ lv_obj_t *as_make_row(lv_obj_t *parent, const char *sym, uint32_t accent,
 
 /* 列表里的小按钮（忘记 / 连接），挂在行右侧 */
 /*
- * 行的回调参数必须是**稳定副本**：
+ * 行的回调参数必须是稳定副本：
  *   - Wi-Fi 列表用的是 wifi_service 的 AP 数组，每次扫描完都会被整体改写，
  *     直接传 ssid 指针，回调触发时可能已经指向别的 AP、甚至空串
  *     （实测日志里出现过 "wifi_svc: forgot ''" —— 点了"忘记"却什么都没忘）；

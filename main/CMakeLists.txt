@@ -24,17 +24,7 @@ idf_component_register(
         online_service
 )
 
-# ---------------------------------------------------------------------------
-# 开机启动图：assets/init.jpg（800x480 JPEG，约 355 KB）
-#
-# 用 BINARY 嵌入（**不要** TEXT：JPEG 数据里随便一个 0x00 都会被当成字符串结尾，
-# 而 BINARY 不会补结尾 0）。符号名用 RENAME_TO 固定住，于是 splash.cc 里引用的
-# 就是 _binary_boot_splash_jpg_start/_end，跟文件名怎么改都无关。
-#
-# 文件不存在时只警告、不报错，但 splash.cc 会因缺符号而链接失败 —— 那是有意的：
-# 缺了启动图应该当场发现，而不是静静地少一个功能。真要彻底去掉启动图，
-# 就同时删掉 main/splash.cc 与本段。
-# ---------------------------------------------------------------------------
+# 启动图按二进制 JPEG 嵌入。
 set(BOOT_SPLASH_JPG "${CMAKE_SOURCE_DIR}/assets/init.jpg")
 if(EXISTS "${BOOT_SPLASH_JPG}")
     target_add_binary_data(${COMPONENT_LIB} "${BOOT_SPLASH_JPG}" BINARY

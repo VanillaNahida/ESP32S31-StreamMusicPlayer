@@ -1,10 +1,4 @@
-/*
- * os_fs.cc —— PSRAM 分配 / 文件与目录小工具 / 网络判定
- *
- * 逐字搬自原 online_service.cc（psram_alloc 254–258、file_ok 273–280、
- * mkdir_if_needed 282–289、wipe_dir 1806–1823、online_has_network 1798–1801）。
- * 只改了名字：加 os_ 前缀。
- */
+/* PSRAM 分配 / 文件与目录小工具 / 网络判定 */
 #include "internal/os_fs.h"
 
 #include <dirent.h>
@@ -42,9 +36,7 @@ esp_err_t os_mkdir_if_needed(const char *path)
     return (mkdir(path, 0777) == 0) ? ESP_OK : ESP_FAIL;
 }
 
-/*
- * 删掉一个目录里的全部内容，并尝试 rmdir（用于清理历史遗留的 cover/、lrc/ 目录）。
- */
+/* 删掉一个目录里的全部内容，并尝试 rmdir（用于清理历史遗留的 cover/、lrc/ 目录）。 */
 void os_wipe_dir(const char *dir)
 {
     DIR *d = opendir(dir);

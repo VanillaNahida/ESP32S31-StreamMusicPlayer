@@ -1,6 +1,4 @@
-/*
- * app_online.h —— 在线音乐 APP（网易云歌单 + 搜索）
- */
+/* app_online.h —— 在线音乐 APP（网易云歌单 + 搜索） */
 #pragma once
 
 #ifdef __cplusplus

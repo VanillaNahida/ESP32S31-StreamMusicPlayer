@@ -1,24 +1,4 @@
-/*
- * music_like.cc —— 播放器页的红心（"我喜欢的音乐"）
- *
- * 两件事：
- *   ① **状态查询**：当前这首在线歌在不在"我喜欢"里（/likelist 拉全量 id，二分）。
- *   ② **加 / 取消**：/like?id=&like=true|false。
- *
- * ★ 线程纪律（与 music_online 一致，改之前先看那一段的注释）：
- *   网络请求**只能**在工作线程（"like" 任务）里做 —— LVGL 任务里做一次 TLS
- *   握手就是几百毫秒的掉帧。工作线程只写 music_state 上的 volatile 字段，
- *   LVGL 任务在 tick 里消费。
- *
- * ★ 代次（like_seq）：用户点了红心立刻切歌是常态。工作线程跑完时曲目可能已经
- *   换了，若不校验代次，上一首的"已喜欢"就会贴到新歌上（红心亮错歌）。所以
- *   工作线程最后写 like_pub = 请求发起时的 seq，消费方只在
- *   like_pub == like_seq（并且 id 也对得上）时才相信 like_state。
- *
- * ★ 为什么还要一张"最近 8 首"的小表：服务端的 /likelist 有时滞后（刚加完立刻
- *   重拉还能看到旧表）。会话内改过的结果记一份，同步时优先用它，
- *   "刚点亮、切走再切回来又变空心"就不会出现。它只活在工作线程里，重启即清。
- */
+/* 收藏状态与在线账号同步。 */
 #include "music_like.h"
 
 #include <stdio.h>
@@ -60,7 +40,7 @@ typedef struct {
 
 /* ---------------------------------------------------------------- 工作线程私有状态
  *
- * ★ 下面这些**只由工作线程读写**（LVGL 侧一律通过 music_state 的中转字段）。
+ * 下面这些只由工作线程读写（LVGL 侧一律通过 music_state 的中转字段）。
  *   唯一例外是 like_uid_snapshot 在首次同步前的初始化，也在工作线程里完成。 */
 
 static uint64_t *s_ids;               /* "我喜欢"的全量 id（升序去重） */
@@ -147,7 +127,7 @@ static bool ids_ensure(void)
     s_ids_n = n;
     s_ids_loaded = true;
     s_src_snapshot = src;
-    /* ★ snapshot 要在调用**之后**取：uid 为空时 likelist 内部会先打一次
+    /* snapshot 要在调用之后取：uid 为空时 likelist 内部会先打一次
      *   /user/account 把 uid 补上，之后 online_netease_uid() 才有值。 */
     snprintf(s_uid_snapshot, sizeof(s_uid_snapshot), "%s",
              (src == ONLINE_SRC_QQ) ? online_qq_musicid() : online_netease_uid());
@@ -161,7 +141,7 @@ static bool like_logged_in(void)
                                                          : online_netease_logged_in();
 }
 
-/* ---------------------------------------------------------------- 工作线程 */
+/* 工作线程 */
 
 static void like_task(void *arg)
 {
@@ -209,7 +189,7 @@ static void like_task(void *arg)
     if (state) {
         snprintf(st->like_pub_id, sizeof(st->like_pub_id), "%s", req->id);
         st->like_state = state;
-        st->like_pub = req->seq;        /* ★ 发布：消费方据此判断"这条结果还算数吗" */
+        st->like_pub = req->seq;        /* 发布：消费方据此判断"这条结果还算数吗" */
     }
     if (result) {
         st->like_result = result;
@@ -218,7 +198,7 @@ static void like_task(void *arg)
     ESP_LOGD(TAG, "like task done: id=%s op=%d state=%d result=%d", req->id, (int)req->op,
              state, result);
     free(req);
-    st->like_busy = false;              /* ★ 最后才清 busy（清了 LVGL 就会接着调度下一次） */
+    st->like_busy = false;              /* 最后才清 busy（清了 LVGL 就会接着调度下一次） */
     vTaskDelete(NULL);
 }
 
@@ -237,7 +217,7 @@ static bool like_kick(like_op_t op, const char *id, uint32_t seq)
     req->op  = op;
     snprintf(req->id, sizeof(req->id), "%s", id);
 
-    /* ★ 先占位再起线程：反过来的话线程可能先跑完把 busy 清掉，这里再置 true，
+    /* 先占位再起线程：反过来的话线程可能先跑完把 busy 清掉，这里再置 true，
      *   就再也没人清了（红心永远转圈）。 */
     st->like_busy = true;
     if (xTaskCreate(like_task, "like", LIKE_TASK_STACK, req, 2, NULL) != pdPASS) {
@@ -249,19 +229,9 @@ static bool like_kick(like_op_t op, const char *id, uint32_t seq)
     return true;
 }
 
-/* ---------------------------------------------------------------- LVGL 任务侧 */
+/* LVGL 任务侧 */
 
-/*
- * 把「刚收藏的那首」记进 online_service（内存 + NVS）。
- *
- * 用户需求（2026-11）："我喜欢的音乐的封面没有成功使用最新收藏的一首歌的封面作为封面" ——
- * 歌单卡片的封面原来取列表第一首（通常是最早收藏的那首），所以收藏完回去看封面永远不变。
- * 这里在**加收藏成功**的那一刻把这首歌（带封面地址）记下来，由 app_online 打开
- * 「我喜欢的音乐」时优先拿它当封面。
- *
- * 只在 id 对得上时记：like_pub_id 是"那次请求针对的那首"，切歌后 like_cur_id 已经换了，
- * 拿 on_songs[index] 会记错一首（红心代次那一套防的就是这个）。
- */
+/* 保存最新收藏的曲目，供收藏歌单显示封面。 */
 static void remember_liked_song(const music_state_t *st)
 {
     if (!st->on_mode || !st->on_songs || st->index < 0 ||
@@ -333,7 +303,7 @@ void music_like_tick(void)
         return;
     }
 
-    /* ★ 只有代次对得上（like_pub == like_seq）且 id 也是这一首，状态才算"已知"。
+    /* 只有代次对得上（like_pub == like_seq）且 id 也是这一首，状态才算"已知"。
      *   否则是换歌前那个请求迟到的结果，不能挡住这次同步。 */
     if (st->like_state != 0 && st->like_pub == st->like_seq &&
         strcmp(st->like_pub_id, id) == 0) {

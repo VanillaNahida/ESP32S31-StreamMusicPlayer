@@ -1,14 +1,4 @@
-/*
- * ao_avatar.cc —— 账号页头像：工作线程抓取/解码 + LVGL 任务建 dsc
- *
- * 线程与产权（照 ao_pl_cover.cc 的规矩）：
- *   - 只有工作线程写 s_out_*，发布顺序：像素/宽高/代次 → ready → busy=false；
- *   - 只有 LVGL 任务释放 s_px / s_dsc（贴图前提：lv_image 已不再引用）；
- *   - 请求里的 URL 是**拷贝**，工作线程不读页面/模型的内存；
- *   - **同一时刻只允许一个抓取任务**：抓取中又 want 了新 URL，只记下
- *     s_want_url（最新目标）；旧结果回来时代次/URL 对不上就丢弃，再起新任务。
- *     这样绝不会出现两个任务同时写 s_out_*。
- */
+/* 账号页头像：工作线程抓取/解码 + LVGL 任务建 dsc */
 #include "ao_avatar.h"
 
 #include <stdlib.h>
@@ -187,7 +177,7 @@ bool ao_avatar_tick(void)
 
     /*
      * 抓取期间目标变了（用户换账号/服务端换了 avatarUrl）：旧结果已丢弃，
-     * 这里补起新任务。**失败不自动重试** —— 下一次页面重建会再 want 一次，
+     * 这里补起新任务。失败不自动重试 —— 下一次页面重建会再 want 一次，
      * 避免服务端不可用时每 200 ms 打一发。
      */
     if (!s_busy && want_changed && s_want_url[0] &&

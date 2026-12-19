@@ -1,11 +1,4 @@
-/*
- * os_state.cc —— 共享状态（歌单 ID 表 / init 标志 / last_err）的实现
- *
- * 这里只是把原 online_service.cc 顶层的 static 变量搬出来，逻辑逐字未改
- * （原来是 135–141 行的 s_ready / s_ids / s_names / s_id_count / s_last_err）。
- * 区别只有一点：**读写都经访问器**，其它 .cc 不再直接摸这些 static
- * （拆分蓝图 §二.4"共享状态收敛：不共享裸 static"）。
- */
+/* 共享状态（歌单 ID 表 / init 标志 / last_err）的实现 */
 #include "internal/os_state.h"
 
 #include <stdio.h>

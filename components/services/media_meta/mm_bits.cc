@@ -1,14 +1,7 @@
-/*
- * mm_bits.cc —— 字节序 / synchsafe / MIME 判定（纯函数，无 IO、无硬件依赖）
- *
- * 从 media_meta.cc 拆出：be32/be24/synchsafe32（原 313–328）、
- * mime_is_png（原 330–344）、le16/le32（原 993–1000）。**纯搬迁**。
- *
- * 只用 libc —— 没有 esp_log / esp_err，是拆分后最容易 host 单测的一块。
- */
+/* 字节序 / synchsafe / MIME 判定（纯函数，无 IO、无硬件依赖） */
 #include "internal/mm_bits.h"
 
-/* ---------------------------------------------------------- 字节序小工具 */
+/* 字节序小工具 */
 
 uint32_t mm_be32(const uint8_t *p)
 {

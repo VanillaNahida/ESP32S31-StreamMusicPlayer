@@ -2,7 +2,7 @@
  * bts_state.h —— bt_service 内部：跨文件共享的状态 + 查询访问器
  *
  * 原来是 bt_service.cc 里的一堆 static 全局，现在集中到 bts_state.cc 定义、
- * 由本头文件 extern 出去。**只改名（s_xxx → bts_xxx）+ 搬家**：
+ * 由本头文件 extern 出去。只改名（s_xxx → bts_xxx）+ 搬家：
  * 类型、volatile 限定、初值都与拆分前一致，访问它的语句一字未动。
  *
  * 并发模型（未变）：这些状态由蓝牙栈回调任务（BTC）写，被 LVGL 任务 / feed 任务 /

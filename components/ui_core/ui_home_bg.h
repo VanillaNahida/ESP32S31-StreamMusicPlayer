@@ -1,8 +1,4 @@
-/*
- * ui_home_bg.h —— 首页背景图（assets/background.jpg，编译期嵌进 ui_core）
- *
- * 内部头（不进 include/）：只有 ui_core.cc 与 ui_home.cc 用。
- */
+/* 首页背景图（assets/background.jpg，编译期嵌进 ui_core） */
 #pragma once
 
 #include "lvgl.h"
@@ -21,7 +17,7 @@ void ui_home_bg_start(void);
 /*
  * 绑定首页 screen：建首页时传它，首页销毁时传 NULL。
  * 图已解好就立刻贴上；还没解好则由解码任务完成后补上（那条路会自己加 LVGL 锁）。
- * ⚠ 必须在 LVGL 任务上下文调用（或已持 esp_lv_adapter_lock）。
+ * 必须在 LVGL 任务上下文调用（或已持 esp_lv_adapter_lock）。
  */
 void ui_home_bg_bind(lv_obj_t *home_scr);
 

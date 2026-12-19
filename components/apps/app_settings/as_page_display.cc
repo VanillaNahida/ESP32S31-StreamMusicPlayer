@@ -1,22 +1,4 @@
-/*
- * as_page_display.cc —— 显示设置二级页（时钟显秒 + 手动 NTP 同步）
- *
- * 为什么有这一页（2026-11 用户要求）：
- *   原来设置主页那一行叫「显示与亮度」，点它只弹一句 Toast「本板没有背光器件，
- *   软件无法调亮度」—— 等于**没有任何显示相关的设置**。现在改名「显示设置」并
- *   真的做成子页，先装两件确实有用的事：
- *
- *   ① **时钟显秒**：首页大时钟和状态栏时钟都跟着它（同一个 `ui_clock_text()`）；
- *      开关状态存 NVS（`clock_cfg/secs`，服务的 API 在 wifi_service 里 ——
- *      ui_core 不许直接碰 NVS，见 AGENTS.md 第 6 节分层规则）。
- *   ② **手动 NTP 同步**：SNTP 平时是"拿到 IP 就自己跑"，但校时偶尔会失败
- *      （DNS 抽风 / 只连了内网 / 开机时 AP 还没通），以前**只能重启**。
- *      现在点一下立即重试；`wifi_service_time_sync_now()` 是阻塞的（最长 8 s），
- *      所以在后台任务里跑，跑完用 lv_async_call 回到 LVGL 任务弹结果。
- *
- * 亮度仍然没有：本板板级配置里根本没有背光器件（AGENTS.md 第 5 节），
- * 页面底部保留一句说明，免得用户以为"藏在别处"。
- */
+/* 显示和时钟设置。 */
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -46,10 +28,10 @@ static volatile bool s_disp_syncing;
 /* 后台任务的结果：0 = 还没结果，1 = 成功，-1 = 失败；由 lv_async_call 消费 */
 static volatile int s_disp_sync_result;
 
-/* ---------------------------------------------------------------- 小部件 */
+/* 小部件 */
 
 /*
- * 开/关行：和 as_radio_switch_row 同款外观，但**没有** radio 那套注册表
+ * 开/关行：和 as_radio_switch_row 同款外观，但没有 radio 那套注册表
  * （那是给"开关 + 进子页合并成一行 + 多实例同步"用的，这里只有一个开关）。
  *   点开关图案 → 只切开关；点行里别处 → 也切开关（这页没有子页可进）。
  */
@@ -132,7 +114,7 @@ static lv_obj_t *disp_switch_row(lv_obj_t *parent, const char *sym, uint32_t acc
     return row;
 }
 
-/* ---------------------------------------------------------------- 时间文本 */
+/* 时间文本 */
 
 static void disp_time_text_update(void)
 {
@@ -154,7 +136,7 @@ static void disp_time_text_update(void)
     as_label_set_if_changed(s_disp_time_txt, buf);
 }
 
-/* ---------------------------------------------------------------- 回调 */
+/* 回调 */
 
 static void disp_secs_changed(lv_event_t *e)
 {
@@ -260,7 +242,7 @@ static void disp_on_delete(lv_event_t *e)
     s_disp_sync_btn = NULL;
 }
 
-/* ---------------------------------------------------------------- 页面 */
+/* 页面 */
 
 lv_obj_t *page_display(void)
 {

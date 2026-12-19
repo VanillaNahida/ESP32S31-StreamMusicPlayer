@@ -1,9 +1,4 @@
-/*
- * music_theme.cc —— 封面主色提取 + 当前主题色
- *
- * 全部是整数运算（没有浮点、没有 log —— 只在解码线程跑一次，但保持零 FPU 依赖，
- * 免得以后有人把它搬到别的上下文里踩 -Werror=double-promotion 之类）。
- */
+/* 封面主色提取 + 当前主题色 */
 #include "music_theme.h"
 
 #include <stdbool.h>

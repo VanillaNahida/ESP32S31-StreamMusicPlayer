@@ -1,6 +1,4 @@
-/*
- * bsp_internal.h —— bsp 组件内部接口（不对外暴露）
- */
+/* bsp_internal.h —— bsp 组件内部接口（不对外暴露） */
 #pragma once
 
 #include "esp_err.h"

@@ -1,9 +1,4 @@
-/*
- * music_online.cc —— 在线曲目：队列所有权 / 异步准备 / 地址重刷 / 起播
- *
- * 搬迁自 app_music.cc 的 146–318、1970–2374。注释原样保留 ——
- * 那些"为什么不能在这里 free""为什么要序号校验"的记录拆开后更容易被忽略。
- */
+/* 在线曲目：队列所有权 / 异步准备 / 地址重刷 / 起播 */
 #include "music_online.h"
 
 #include <stdio.h>
@@ -76,8 +71,8 @@ uint8_t music_online_current_src(void)
 
 /* 本首已经"重刷过几次播放地址"。
  *
- * 网易云给的播放地址是**带时间戳 + 签名**的（`.../20261010132238/...mp3?vuutv=...`），
- * 过一阵就失效：打开流时拿到 403。这种失败**不该跳歌**，重新解析一次地址就能接着放。
+ * 网易云给的播放地址是带时间戳 + 签名的（`.../20261010132238/...mp3?vuutv=...`），
+ * 过一阵就失效：打开流时拿到 403。这种失败不该跳歌，重新解析一次地址就能接着放。
  * 计数在 music_state.url_retry（起播成功或换了歌就清零；每首最多
  * MUSIC_ONLINE_URL_RETRY_MAX 次，防止死循环）。 */
 
@@ -107,11 +102,11 @@ void music_online_discard_ready(void)
 
 /* ------------------------------------------------- 在线队列的所有权（2026-10）
  *
- * on_songs 由 app_online 交过来。**换队列时不能由 app_online 直接 free**：
+ * on_songs 由 app_online 交过来。换队列时不能由 app_online 直接 free：
  * 用户"点歌 → 又连着打开两个别的歌单"之后，播放器还存着旧数组的指针，
  * 上/下一首与自动续播就会读已释放内存（曲名乱码/串到别的歌、甚至崩溃）。
  * 所以 app_online 换队列时调 app_music_online_detach()：本模块接管那块内存，
- * 等**自己换队列或退回本地播放**时再释放。
+ * 等自己换队列或退回本地播放时再释放。
  */
 void music_online_owned_drop(void)
 {
@@ -138,7 +133,7 @@ void music_online_detach(const online_song_t *songs)
     free((void *)songs);
 }
 
-/* ------------------------------------------------------------- 在线曲目准备 */
+/* 在线曲目准备 */
 
 typedef struct {
     online_song_t song;      /* 拷贝一份，工作线程不再读共享数组 */
@@ -207,19 +202,7 @@ static void online_prepare_task(void *arg)
     esp_err_t ret = online_song_stream_info(&req->song, stream, sizeof(stream),
                                              NULL, &st->on_dur_ms);
     uint8_t local_only = 0;
-    /*
-     * ★ 换解码库后新增的一道门（2026-10）：**有些容器根本不能"边下边解"**。
-     *
-     * libs/espaudiocore 的 ringbuf 输入是纯顺序流，而 M4A/MP4 要 moov 索引、
-     * OGG/Opus 要每个逻辑流开头的 codec setup 头 —— 从流中间接不上，库会直接
-     * 返回"不支持"。这类歌必须先整首下载到 SD 再当本地文件播（本地文件源可 seek，
-     * 那三种容器就都能解）。
-     *
-     * 判据是 `music_container_needs_seekable_source()`（那张"顺序流接不上"的名单）。
-     * ⚠ 它**只**服务于这个决定（在线要不要先下载）。"能不能拖进度条"是另一件事，
-     *   由 `audio_service_seek_supported()` 判 —— 本地文件全都能拖（各解码器都实现了
-     *   seek_ms），别拿这张名单去挡拖动（2026-10 就是这么挡错的）。
-     */
+    /* 需要索引或随机访问的容器先缓存到本地。 */
     if (ret == ESP_OK && music_container_needs_seekable_source(stream)) {
         ESP_LOGI(TAG, "容器不支持流式解码，改走先下载再播: %s", stream);
         ret = online_song_prepare(&req->song, path, sizeof(path));
@@ -228,7 +211,7 @@ static void online_prepare_task(void *arg)
         /*
          * 2) 流式地址拿不到 → 退回"先下载再播"。
          *
-         * ★ QQ 音乐例外（2026-11）：它的"下载兜底"走的是**同一条**取流接口
+         * QQ 音乐例外（2026-11）：它的"下载兜底"走的是同一条取流接口
          *   （online_song_prepare → online_song_stream_url → 又是 /qq/.../play_url），
          *   所以"无权限 / 未登录"时再下也是白跑一趟（日志里那两条
          *   "QQ 取流 …没有地址" 就是这么来的），只会多花 1~2 秒并让用户以为在加载。
@@ -245,11 +228,11 @@ static void online_prepare_task(void *arg)
         }
     }
     /*
-     * ⚠ 原来这里还有一个 "流式地址拿得到" 的 else 分支，只调一句
+     * 原来这里还有一个 "流式地址拿得到" 的 else 分支，只调一句
      *   online_song_prepare_stream(&req->song);
-     * 那是**纯冗余**：紧跟着的 207/208 行已经在取封面 + 歌词了，而
+     * 那是纯冗余：紧跟着的 207/208 行已经在取封面 + 歌词了，而
      * online_song_prepare_stream() 干的就是"取封面、取歌词、再各 free 掉"。
-     * 缓存命中时它不花钱，但**失败时会真的再下一次** —— 真机上就表现为
+     * 缓存命中时它不花钱，但失败时会真的再下一次 —— 真机上就表现为
      * 同一张封面 5 秒内下两遍、两遍都失败（`read error :-0x0087`），
      * 白白多占十几秒 Wi-Fi。删掉，让封面只有"取一份给播放器"这一条路。
      */
@@ -285,7 +268,7 @@ static void online_prepare_task(void *arg)
     } else {
         snprintf(st->on_stream, sizeof(st->on_stream), "%s", local_only ? path : stream);
         st->on_stream_local = (local_only != 0);
-        /* 封面/歌词缓冲：**所有权转给 LVGL 任务**（只有它在消费时释放，
+        /* 封面/歌词缓冲：所有权转给 LVGL 任务（只有它在消费时释放，
          * 见 on_cover_data 的注释与 music_online_discard_ready） */
         st->on_cover_data = jpg;
         st->on_cover_len  = jpg_len;
@@ -305,7 +288,7 @@ static void online_prepare_task(void *arg)
  *
  * 网易云给的流地址带时间戳和签名（`.../20261010132238/....mp3?vuutv=...`），
  * 放一阵或过一会儿再点回来就 403。到 app 这一层只剩一个 AUDIO_EVT_ERROR
- * （**拿不到状态码**），所以策略是：在线流媒体只要出错，先重刷一次地址再放 ——
+ * （拿不到状态码），所以策略是：在线流媒体只要出错，先重刷一次地址再放 ——
  * 刷新后仍然失败才按"这首放不了"跳过。
  *
  * 复用点歌那条准备链路（解析 302 → 封面/歌词 → ready → tick 起播）：
@@ -320,7 +303,7 @@ bool music_online_url_refresh(void)
     if (st->on_busy) {
         /*
          * 已经有一次解析在跑（多半是用户刚点了别的歌、失败的那首是旧的）：
-         * 等它的结果就行，既不叠一个请求、也**别把当前这首当成"放不了"跳掉**。
+         * 等它的结果就行，既不叠一个请求、也别把当前这首当成"放不了"跳掉。
          * 返回 true 只是告诉调用方"不要 advance"，不重复弹提示。
          */
         ESP_LOGI(TAG, "online player error while preparing: keep waiting");
@@ -332,10 +315,10 @@ bool music_online_url_refresh(void)
     }
     st->url_retry++;
     /*
-     * ★ 记住"从哪儿断的"：刷新成功后由 tick 定位回去（on_resume_ms），
+     * 记住"从哪儿断的"：刷新成功后由 tick 定位回去（on_resume_ms），
      *   别让用户听了 40 秒又被扔回 0 秒。
      *   门槛 5 秒：刚起播就出错的话，从头放更干净（也不值得开一次 Range 重连）。
-     *   注意 elapsed_ms 只在**真的出声**期间累加（见 tick 里的墙钟），
+     *   注意 elapsed_ms 只在真的出声期间累加（见 tick 里的墙钟），
      *   卡住/无声那段时间不会让它虚涨 —— 所以它天然就是"断点"。
      */
     if (st->elapsed_ms > 5000) {
@@ -397,15 +380,15 @@ void music_online_start_track(int idx)
     music_view_player_lyric_rebuild();
 
     /*
-     * ★ 重新挂上"缓冲中"提示：上面的 lyric_rebuild()/lyric_apply_mode() 会把说明行
-     * 交回歌词，但这时音频的流**还没开始下**（audio_service_play_uri 就在下面几行）
+     * 重新挂上"缓冲中"提示：上面的 lyric_rebuild()/lyric_apply_mode() 会把说明行
+     * 交回歌词，但这时音频的流还没开始下（audio_service_play_uri 就在下面几行）
      * —— 而"缓冲中 xx%"最有意义的就是接下来这一段。tick 会把它刷成百分比，
      * 等真的出声（audio_service_output_active）再交回 lyric_apply_mode()。
      */
     music_view_player_set_buffering_hint();
 
     /*
-     * 封面：**只有真的换了一首才丢掉重来**（music_cover_needs_reload）。
+     * 封面：只有真的换了一首才丢掉重来（music_cover_needs_reload）。
      * 同一首重起播（地址过期重连 / 加载中点了播放）时屏上那张就是对的，
      * 丢掉它反而可能永久拿不回来 —— 在线封面的内存缓冲是一次性消费的。
      */
@@ -430,11 +413,11 @@ void music_online_start_track(int idx)
         return;
     }
     /*
-     * ★ 告诉服务"这首多长"（在线拖动定位的前提）。
+     * 告诉服务"这首多长"（在线拖动定位的前提）。
      *
-     * 服务要靠**平均码率**把时间换成字节，而流上没有文件可探测 —— 只能用
+     * 服务要靠平均码率把时间换成字节，而流上没有文件可探测 —— 只能用
      * "总字节（HTTP Content-Length）× 8000 ÷ 时长"。时长只能从这里给。
-     * **必须在 play_uri() 之后**：换曲会把上一首清掉。
+     * 必须在 play_uri() 之后：换曲会把上一首清掉。
      */
     audio_service_set_duration_ms((uint32_t)st->dur_ms);
     st->playing = true;
@@ -445,15 +428,15 @@ void music_online_start_track(int idx)
 }
 
 /*
- * ★ 在线切歌的"界面先行"：**先把播放器页切成目标歌曲，再显示缓冲信息**。
+ * 在线切歌的"界面先行"：先把播放器页切成目标歌曲，再显示缓冲信息。
  *
  * 为什么要这样（用户 2026-10 提的）：点歌到真正起播之间有 1~3 秒
  * （解析 302 地址 + 抓封面 + 取歌词，都在工作线程里），这段时间如果界面上
- * 还留着**上一首**的标题/歌手/封面/歌词，看起来就是"点了没反应、切歌没生效"。
+ * 还留着上一首的标题/歌手/封面/歌词，看起来就是"点了没反应、切歌没生效"。
  * 现在点下去就先把目标歌曲的信息铺上去，随后再由 tick 在右栏说明行上
  * 打"缓冲中… xx%"。
  *
- * 只动 UI 与几个状态量，**不碰播放器**：停旧歌由调用方负责（先停再调本函数），
+ * 只动 UI 与几个状态量，不碰播放器：停旧歌由调用方负责（先停再调本函数），
  * 封面/歌词等音频就绪后由 music_online_start_track() 再写一遍同一套字段（幂等）。
  */
 void music_online_switch_ui_to(int idx)
@@ -489,7 +472,7 @@ void music_online_switch_ui_to(int idx)
 
 /*
  * 在线音乐 app 的入口：把一份在线歌单交给播放器并从第 idx 首开始播。
- * **必须在 LVGL 任务上下文调用**（会更新播放器页控件）。
+ * 必须在 LVGL 任务上下文调用（会更新播放器页控件）。
  */
 void music_online_play(const online_song_t *songs, size_t count, size_t idx)
 {
@@ -509,7 +492,7 @@ void music_online_play(const online_song_t *songs, size_t count, size_t idx)
     st->on_resume_ms = 0;          /* 用户点了这一首：从头放（不续播断点） */
     st->eof_retry    = 0;
     /*
-     * ★ 在线队列只支持 列表循环 / 单曲循环：本地开着"随机"时切到在线要先落回列表，
+     * 在线队列只支持 列表循环 / 单曲循环：本地开着"随机"时切到在线要先落回列表，
      *   否则随机在在线队列上不会生效（用户在本地设了随机、进在线却发现顺序播放，
      *   只会以为是 bug）。这里不弹 Toast —— 紧接着的"缓冲中"Toast 会把它顶掉。
      *   播放器页的模式图标与来源徽标会立刻反映出来，看得见。
@@ -525,10 +508,10 @@ void music_online_play(const online_song_t *songs, size_t count, size_t idx)
     st->on_req   = (int)idx;
 
     /*
-     * ★ 点击必须**立刻有反馈**：
+     * 点击必须立刻有反馈：
      *   1) 先把正在播的那首停掉（否则旧歌会一直唱到新歌的"地址解析 + 封面 +
      *      歌词"全都就绪，实测这张网要 1~3 秒，听感就是"点了没反应"）；
-     *   2) **再把播放器页切成目标歌曲**（标题/歌手/封面占位/歌词清空/进度归零）；
+     *   2) 再把播放器页切成目标歌曲（标题/歌手/封面占位/歌词清空/进度归零）；
      *   3) 最后才显示缓冲信息（说明行"缓冲中… xx%"，tick 里刷百分比）。
      * 顺序很关键：用户要的是"先看到切到了哪首，再看到它在缓冲"。
      */

@@ -1,16 +1,4 @@
-/*
- * gallery_internal.h —— 图库 App 的模块间契约（不进 INCLUDE_DIRS）
- *
- * 三个实现文件各管一段，共享这里的数据类型与接口：
- *   gallery_scan.cc    扫 SD 卡找图片（jpg/jpeg/png/gif），带大小与修改时间
- *   gallery_decode.cc  解码工作线程（core 0）：静图 -> RGB565，GIF -> 原始字节
- *   gallery_view.cc    查看器：显示 / 双指缩放 / 双击 / 拖动 / 左右滑 / 信息弹窗
- *   gallery_app.cc     页面骨架 + 当前索引 + 轮询解码结果 + 注册到桌面
- *
- * 线程纪律（与全工程一致）：
- *   - 解码在**工作线程**（core 0）跑，LVGL 任务只做"取结果 + 贴图"；
- *   - 像素缓冲的产权明确：take() 之后归 LVGL 侧，换图时由 view 释放。
- */
+/* 图库 App 的模块间契约（不进 INCLUDE_DIRS） */
 #pragma once
 
 #include <stdbool.h>
@@ -45,14 +33,14 @@ typedef struct {
     gal_kind_t kind;
 } gal_item_t;
 
-/* ------------------------------------------------------------------ scan */
+/* scan */
 
 /* 按扩展名判类型（不看文件头：列表阶段没必要开文件，解码时会按魔数兜底） */
 bool        gallery_kind_of(const char *name, gal_kind_t *out);
 const char *gallery_kind_name(gal_kind_t k);
 
 /*
- * 递归扫描 root（一般是 "/sdcard"）下的图片，按**文件名**排序后返回。
+ * 递归扫描 root（一般是 "/sdcard"）下的图片，按文件名排序后返回。
  * *out 是 malloc 的数组（最多 GAL_MAX_ITEMS 条），调用方 free()。
  * 返回条数（>=0），负数表示错误（没插卡 / 打不开目录）。
  */
@@ -79,14 +67,14 @@ typedef enum {
 uint8_t gallery_decode_last_error(void);
 
 /*
- * 只读文件头拿**原始分辨率**（不整张解码）。ⓘ 弹窗要显示它 ——
+ * 只读文件头拿原始分辨率（不整张解码）。ⓘ 弹窗要显示它 ——
  * 解码器会按长边 > 1600 折半，拿解码后的尺寸当"分辨率"是错的。
  * 支持 JPEG(SOF0/1/2) / PNG(IHDR) / GIF(逻辑屏幕描述符)。成功返回 true。
- * ⚠ 同步读文件（几百字节~几 KB），只在**工作线程**里调，别在 LVGL 任务里调。
+ * 同步读文件（几百字节~几 KB），只在工作线程里调，别在 LVGL 任务里调。
  */
 bool gallery_image_size(const char *path, gal_kind_t kind, int *w, int *h);
 
-/* ---------------------------------------------------------------- decode */
+/* decode */
 
 void gallery_decode_start(void);
 void gallery_decode_stop(void);
@@ -95,7 +83,7 @@ void gallery_decode_stop(void);
 void gallery_decode_request(int idx, const gal_item_t *item);
 
 /*
- * 取回结果：只有当"刚解完的正好是 idx"时返回 true 并**移交所有权**。
+ * 取回结果：只有当"刚解完的正好是 idx"时返回 true 并移交所有权。
  *   is_gif == false：px / w / h 有效，用 media_meta_cover_free() 释放
  *   is_gif == true ：gif / gif_len 有效（原始 GIF 字节），用 free() 释放
  * 没拿到（还在解 / 解失败）返回 false。
@@ -107,13 +95,13 @@ bool gallery_decode_take(int idx, bool *is_gif, uint8_t **px, int *w, int *h,
 /* 丢弃没取走的结果（换图、退出页面时调） */
 void gallery_decode_cancel(void);
 
-/* ------------------------------------------------------------------ view */
+/* view */
 
 /* 建查看器容器（铺满 parent 的内容区），返回容器对象 */
 lv_obj_t *gallery_view_create(lv_obj_t *parent);
 
 /* 换图：接管 px 的所有权（静图）/ gif 的所有权（GIF），并复位缩放与平移。
- * set_gif 返回是否装载成功；失败时**已经**把具体原因（太宽/太大/损坏）挂到提示行。 */
+ * set_gif 返回是否装载成功；失败时已经把具体原因（太宽/太大/损坏）挂到提示行。 */
 void gallery_view_set_still(uint8_t *px, int w, int h);
 bool gallery_view_set_gif(uint8_t *gif, size_t len);
 
@@ -129,7 +117,7 @@ void gallery_view_set_item(const gal_item_t *item);
 /* 原始分辨率（解码线程从文件头读出来的；0/0 = 未知则只显示解码后的尺寸） */
 void gallery_view_set_orig_size(int w, int h);
 
-/* 文件大小 / 修改时间（解码线程 stat 出来的；扫描阶段**不**取，见 gallery_scan.cc） */
+/* 文件大小 / 修改时间（解码线程 stat 出来的；扫描阶段不取，见 gallery_scan.cc） */
 void gallery_view_note_file_stat(uint32_t size, uint32_t mtime);
 
 /* ⓘ：弹出详细信息 */

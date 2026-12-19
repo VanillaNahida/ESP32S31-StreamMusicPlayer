@@ -1,15 +1,4 @@
-/*
- * bsp_storage.cc —— 板载 microSD（4-bit SDMMC + SD_CTRL）
- *
- * 引脚、总线宽度、频率、挂载点与供电控制全部由板级配置 fs_sdcard 提供。
- * 注意：SD_CTRL(GPIO39) 是**低电平使能**卡供电，由板级的 sdcard_power_ctrl
- * 设备负责，本文件不直接拉 GPIO（走 esp_board_device_power_ctrl()）。
- *
- * 除了"挂 / 卸 / 探"三件事，本文件还提供热插拔真正需要的那两件：
- *   - bsp_sdcard_power_cycle()：给卡做一次**断电重启**（见 bsp.h 的说明）；
- *   - bsp_sdcard_presence_probe()：不挂 FATFS，纯协议层判"卡到底在不在"
- *     —— 板子没有卡检测脚，这是"没插卡"与"插着卡但读不出来"唯一的分界。
- */
+/* 板载 microSD（4-bit SDMMC + SD_CTRL） */
 #include "bsp.h"
 #include "bsp_internal.h"
 
@@ -33,7 +22,7 @@ static const char *TAG = "bsp_sd";
  * 断电重启的两个时延。
  *
  * SD 规范只规定"上电后 1 ms 内进入 idle、之后至少要 74 个时钟才认命令"，
- * 但真正的问题在**掉电**：卡里的电荷泵/电容要放到足够低才会重新走一遍上电流程，
+ * 但真正的问题在掉电：卡里的电荷泵/电容要放到足够低才会重新走一遍上电流程，
  * 实测几十毫秒的断电才稳。上电后同样要给它一点时间跑完内部初始化，
  * 否则紧接着的 ACMD41 就是超时 —— 那正好会被误判成"没插卡"。
  * 两个值都取 60 ms：比规范保守，但相对"每次挂载失败几秒"的开销可以忽略。
@@ -47,7 +36,7 @@ static bool s_mount_fail_logged;   /* 没插卡时"挂载失败"只打一次，�
 /*
  * 挂载期间有效的卡句柄（= fat->card）。
  *
- * 缓存它是为了**不再每次探测都去问板级管理器要 handle**：
+ * 缓存它是为了不再每次探测都去问板级管理器要 handle：
  * esp_board_manager_get_device_handle() 每次都会打一行 INFO
  * （"Device handle fs_sdcard found, ..."），而热插拔探测是每秒一次
  * —— 日志会被这一个轮询刷满。挂载时记下、卸载时清掉，生命周期和 s_mounted 一致。
@@ -87,7 +76,7 @@ esp_err_t bsp_sdcard_mount(void)
         return ESP_ERR_NOT_FOUND;
     }
 
-    /* 挂载点以**板级配置**为准，不从 handle 里读：handle 有可能已经陈旧
+    /* 挂载点以板级配置为准，不从 handle 里读：handle 有可能已经陈旧
      * （见下面那段"假成功"的说明），读它的字段等于读已释放的内存 */
     const dev_fs_fat_config_t *cfg = sd_config();
     if (cfg && cfg->mount_point) {
@@ -107,19 +96,7 @@ esp_err_t bsp_sdcard_mount(void)
     }
     s_mount_fail_logged = false;
 
-    /*
-     * ★ "板级 init 返回 OK" ≠ "真的挂上了"（2026-10 补的兜底）。
-     *
-     * `esp_board_device_init()` 在 `handle->device_handle != NULL` 时走的是
-     * "already initialized" 分支 —— **直接返回 ESP_OK，什么都不做**。
-     * 而 device_handle 没被清掉只有一种可能：上一次 deinit 失败了（它会把
-     * ref_count 加回去、handle 留着）。那种情况下这里会一路"成功"下去，
-     * 我们拿到的 `fat->card` 还是上一次卸载时已经 free 掉的那块内存（悬垂指针，
-     * 接下来 CMD13 探的就是它），而监控任务会一直以为"已挂载"，再也不会重试
-     * —— 表现就是"插了新卡没反应、还得重启"。
-     *
-     * 一次 stat(挂载点) 就能把这种假成功打成失败，让上层继续重试。
-     */
+    /* 板级初始化成功后仍需确认文件系统已挂载。 */
     struct stat st;
     if (stat(s_mount_point, &st) != 0 || !S_ISDIR(st.st_mode)) {
         ESP_LOGE(TAG, "mount 声称成功但 '%s' 不是目录（板级 handle 陈旧？）",
@@ -149,7 +126,7 @@ esp_err_t bsp_sdcard_mount(void)
  * 只发一条 CMD13，不发数据、不碰文件系统，所以可以在轮询里每秒调一次。
  * 卡被拔掉时 CMD13 拿不到响应（硬件超时），返回 ESP_ERR_TIMEOUT / ESP_FAIL。
  *
- * ⚠ 用挂载时缓存的卡句柄，**不要**在这里调 esp_board_manager_get_device_handle()：
+ * 用挂载时缓存的卡句柄，不要在这里调 esp_board_manager_get_device_handle()：
  *   那个函数每次都会打一行 INFO（"Device handle fs_sdcard found, ..."），而本函数
  *   是每秒一次的轮询，日志会被它刷满。
  */
@@ -172,7 +149,7 @@ void bsp_sdcard_unmount(void)
     /* 状态先落：不管下面成败，我们都不再认为它挂着 */
     s_mounted = false;
     /*
-     * 这里是**必须**走板级 deinit 的：fs_fat 设备的 deinit 会
+     * 这里是必须走板级 deinit 的：fs_fat 设备的 deinit 会
      * esp_vfs_fat_sdcard_unmount() → 内部 call_host_deinit()，把 SDMMC 也一起
      * 拆干净（S31 上走 sdmmc_host_deinit_slot()，内部同样会把 s_ctlr 置 NULL）。
      * 不拆干净的话，之后再挂载会在 sdmmc_host_init_slot() 上拿到
@@ -181,10 +158,10 @@ void bsp_sdcard_unmount(void)
     const esp_err_t ret = esp_board_manager_deinit_device_by_name(SD_DEV_NAME);
     if (ret != ESP_OK) {
         /*
-         * ★ 卸载失败必须喊出来（2026-10 补）。
+         * 卸载失败必须喊出来（2026-10 补）。
          *
          * 板级 deinit 失败时它会把 ref_count 加回去、`device_handle` 留着不清 ——
-         * 于是**下一次** `esp_board_device_init()` 会说 "already initialized"
+         * 于是下一次 `esp_board_device_init()` 会说 "already initialized"
          * 直接返回 ESP_OK，什么都没挂，而我们会以为挂上了；更糟的是那块
          * fat handle（含 card）已经被 free，成了悬垂指针。
          * 这行不会被后台那个压日志的窗口吞掉（sd_drop_mount 不在窗口里）：
@@ -201,7 +178,7 @@ bool bsp_sdcard_is_mounted(void)
     return s_mounted;
 }
 
-/* ---------------------------------------------------------------- 供电控制 */
+/* 供电控制 */
 
 esp_err_t bsp_sdcard_power(bool on)
 {
@@ -211,7 +188,7 @@ esp_err_t bsp_sdcard_power(bool on)
     /*
      * 挂载期间只允许"开"：断电会把文件系统从底下抽走（FATFS 的目录项、甚至
      * 正在写的 FAT 表都还在内存里），下一次写卡就会写到空气上。
-     * 需要断电重启的路径（热插拔）本来就只在**未挂载**时跑。
+     * 需要断电重启的路径（热插拔）本来就只在未挂载时跑。
      */
     if (!on && s_mounted) {
         return ESP_ERR_INVALID_STATE;
@@ -240,7 +217,7 @@ esp_err_t bsp_sdcard_power_cycle(void)
     return ESP_OK;
 }
 
-/* ---------------------------------------------------------------- 纯协议层探卡 */
+/* 纯协议层探卡 */
 
 bsp_sd_presence_t bsp_sdcard_presence_probe(void)
 {
@@ -351,9 +328,9 @@ esp_err_t bsp_sdcard_capacity_kb(uint32_t *total_kb, uint32_t *free_kb)
 /*
  * 卡的物理信息（"设置 → 存储"详情页要显示的额外几行）。
  *
- * 解码口径**照抄 IDF 的 sdmmc_card_print_info()**（sdmmc/sdmmc_common.c:314-361），
+ * 解码口径照抄 IDF 的 sdmmc_card_print_info()（sdmmc/sdmmc_common.c:314-361），
  * 别自己发明：类型靠 ocr 的 CCS/S18R 位判，数据线宽度取 ssr.cur_bus_width
- * （那是**当前**宽度，不是卡支持的最大值）。
+ * （那是当前宽度，不是卡支持的最大值）。
  */
 esp_err_t bsp_sdcard_card_info(bsp_sd_card_info_t *out)
 {
@@ -386,7 +363,7 @@ esp_err_t bsp_sdcard_card_info(bsp_sd_card_info_t *out)
         snprintf(out->type, sizeof(out->type), "SDHC");
     }
 
-    /* CID 里的产品名是 8 字节、**空格填充**的（不是 NUL 结尾），要自己截 + 去尾空格 */
+    /* CID 里的产品名是 8 字节、空格填充的（不是 NUL 结尾），要自己截 + 去尾空格 */
     snprintf(out->name, sizeof(out->name), "%.8s", card->cid.name);
     for (int i = (int)strlen(out->name) - 1; i >= 0 && out->name[i] == ' '; i--) {
         out->name[i] = '\0';

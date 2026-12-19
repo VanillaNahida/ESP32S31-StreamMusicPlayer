@@ -1,14 +1,4 @@
-/*
- * mm_cover.cc —— 封面提取编排（内嵌封面 / 独立图文件 / 内存缓冲）
- *
- * 从 media_meta.cc 拆出（拆分蓝图 docs/refactor/05_media_meta.md §6.2）：
- * 原 298–312（分区注释）、365–377、482–549、641–778 行。**纯搬迁**，
- * 注释随函数一起搬。
- *
- * 像素缓冲的所有权契约一个字都没变：分配在 mm_image.cc 里用
- * **jpeg_calloc_align**（16 字节对齐），释放走 mm_cover_free() 的
- * **jpeg_free_align** —— 这一对必须成对，换掉任何一边就是堆损坏（蓝图 R2）。
- */
+/* 封面提取编排（内嵌封面 / 独立图文件 / 内存缓冲） */
 #include "internal/mm_cover.h"
 #include "internal/mm_mem.h"
 
@@ -34,7 +24,7 @@ static const char *TAG = "media_meta";
  * 其它容器（M4A 的 covr atom、OGG 的 METADATA_BLOCK_PICTURE）留到后续里程碑。
  *
  * 编码：JPEG 走 esp_new_jpeg，PNG 走官方 libpng 组件（见 mm_image.cc）。
- * 实际按**文件魔数**分派，不看 MIME —— 不少 MP3 的 APIC 把 MIME 写成 image/jpeg
+ * 实际按文件魔数分派，不看 MIME —— 不少 MP3 的 APIC 把 MIME 写成 image/jpeg
  * 却塞的是 PNG（或反过来），信 MIME 会解不出来。
  * 其它编码返回 ESP_ERR_NOT_SUPPORTED。
  */
@@ -54,7 +44,7 @@ esp_err_t mm_copy_image(uint8_t **out, size_t *out_len, bool *is_png,
     return ESP_OK;
 }
 
-/* ---------------------------------------------------------- FLAC */
+/* FLAC */
 
 static esp_err_t flac_cover(FILE *f, uint8_t **out, size_t *out_len, bool *is_png)
 {
@@ -125,7 +115,7 @@ static esp_err_t flac_cover(FILE *f, uint8_t **out, size_t *out_len, bool *is_pn
     return ESP_ERR_NOT_FOUND;
 }
 
-/* ---------------------------------------------------------- 对外入口 */
+/* 对外入口 */
 
 esp_err_t mm_cover_from_audio(const char *audio_path, int max_dim,
                               uint8_t **pixels, int *out_w, int *out_h)
@@ -180,23 +170,7 @@ void mm_cover_free(uint8_t *pixels)
     }
 }
 
-/*
- * 独立的封面图文件（JPEG 或 PNG）→ RGB565。
- *
- * 在线歌曲（网易云/Meting）的封面是一张单独的文件，不在音频文件里，
- * 所以不能走 id3_cover/flac_cover 那条路；把整张图读进内存后复用同一个
- * mm_image_to_rgb565()，出来的像素格式与 mm_cover_from_audio() 完全一致
- * （RGB565 LE，16 字节对齐，用 mm_cover_free() 释放）。
- *
- * **JPEG / PNG 都能吃**：缓存下来的文件名带着 .jpg，但 Meting 的 pic 接口
- * 不保证给的就是 JPEG，所以这里同样按文件魔数分派（mm_image_to_rgb565 内部判断），
- * 扩展名只当提示。
- *
- * 封面图常见 100~300 KB。上限跟在线侧的 COVER_MAX_BYTES 对齐（都是 4 MB）——
- * 两边不一致会出现"下下来了却解不了"这种最难查的组合。
- * 内存安全不靠这个值兜：PNG 那条路另有"边长 > max_dim × 8 直接跳过"的判定
- * （见 mm_image_to_rgb565 里的 side_limit），JPEG 也是先按原始尺寸解、超限就拒。
- */
+/* 独立封面文件复用内嵌封面的 JPEG/PNG 解码路径。 */
 #define MEDIA_META_COVER_FILE_MAX (4u * 1024u * 1024u)
 
 esp_err_t mm_cover_from_file(const char *img_path, int max_dim,

@@ -1,10 +1,4 @@
-/*
- * music_view_local.cc —— 本地音乐列表页（视图层）
- *
- * 搬迁自 app_music.cc 的 2878–2881、2939–3108、3265–3509。
- * 注释原样保留：分页为什么必须有、加载态为什么必须有、
- * 页面销毁为什么**必须删** SD 定时器（与播放器页的"永不删"正好相反）。
- */
+/* 本地音乐列表页（视图层） */
 #include "music_view_local.h"
 
 #include <stdio.h>
@@ -73,7 +67,7 @@ static void local_add_row(const char *name, bool is_dir, bool is_audio, bool is_
     lv_obj_remove_flag(icon, LV_OBJ_FLAG_CLICKABLE);
     if (is_image) {
         /*
-         * 图片文件用**烘好的小图标**（assets/icons/gallery.svg → gallery_file 24x24），
+         * 图片文件用烘好的小图标（assets/icons/gallery.svg → gallery_file 24x24），
          * 不再用字形：LVGL 内置 symbol 里没有"图片"这个字形，拿 LV_SYMBOL_FILE 顶
          * 会让图片和普通文件长得一样，看不出这张能点开看。
          */
@@ -168,13 +162,13 @@ static void local_render(void)
 /*
  * 进目录/换目录前的"加载态"：把列表换成转圈 + "奋力加载中…"。
  *
- * ★ 为什么需要（用户 2026-10 反馈"点进去卡在当前页面，加载完才进去"）：
+ * 为什么需要（用户 2026-10 反馈"点进去卡在当前页面，加载完才进去"）：
  *   进目录要读 SD（列目录 + 建播放队列两遍 walk），大目录要几百毫秒到几秒。
- *   这期间如果屏上还是**上一个目录**的内容，看起来就是"点了没反应/卡住"。
+ *   这期间如果屏上还是上一个目录的内容，看起来就是"点了没反应/卡住"。
  *
- * ★ 2026-10 改：读目录已经搬到**工作线程**（见 music_source_local.cc），所以
- *   - 页面/目录**立刻**切过来（不再等读卡）；
- *   - 转圈是**真的在转**（以前 LVGL 任务被同步读卡占住，动画根本刷不出来）；
+ * 2026-10 改：读目录已经搬到工作线程（见 music_source_local.cc），所以
+ *   - 页面/目录立刻切过来（不再等读卡）；
+ *   - 转圈是真的在转（以前 LVGL 任务被同步读卡占住，动画根本刷不出来）；
  *   - 不再需要 lv_refr_now() 去"抢一帧"。
  */
 static void local_show_loading(void)
@@ -225,7 +219,7 @@ static void local_apply_scan(void)
 }
 
 /*
- * 换目录/插卡/重进页面都走它：铺加载态 + 起异步扫描，**立刻返回**。
+ * 换目录/插卡/重进页面都走它：铺加载态 + 起异步扫描，立刻返回。
  * 渲染由 500 ms 的 SD 轮询在看到新结果时做（见 local_sd_tick）。
  */
 static void local_rebuild(void)
@@ -283,7 +277,7 @@ static void on_local_entry(lv_event_t *e)
     if (en->is_dir) {
         local_source_set_dir(full);
         s_page = 0;
-        /* 换目录：铺加载态 + 起**异步**扫描（工作线程读卡），页面立刻切过去、
+        /* 换目录：铺加载态 + 起异步扫描（工作线程读卡），页面立刻切过去、
          * 转圈真的在转，结果由 500 ms 轮询取回后渲染。 */
         local_rebuild();
         return;
@@ -318,7 +312,7 @@ static void local_page_watch(lv_event_t *e)
     s_list_col  = NULL;
     s_list_hint = NULL;
     local_source_invalidate();   /* 作废在飞的扫描：结果不该留给下一个页面 */
-    /* ★ 与播放器页相反：这个定时器**必须随页面删**（页面不在了就没人需要它） */
+    /* 与播放器页相反：这个定时器必须随页面删（页面不在了就没人需要它） */
     if (s_local_sd_timer) {
         lv_timer_delete(s_local_sd_timer);
         s_local_sd_timer = NULL;
@@ -330,7 +324,7 @@ static void local_page_watch(lv_event_t *e)
  * 板子没有卡检测脚，storage_service 里有个任务在轮询，每次插入/拔出把代次 +1。
  *
  * 这里只是跟着代次走：拔卡 → 列表换成"未检测到"；插卡（或换了一张卡）→
- * 从根目录重新列一遍。**换卡必须走这一步**：不重新列的话，列表和播放队列
+ * 从根目录重新列一遍。换卡必须走这一步：不重新列的话，列表和播放队列
  * 还是旧卡的内容（旧挂载点没释放，读到的永远是旧卡）。
  *
  * 提示音交给状态栏那个统一入口去弹（插卡成功时它还会报容量），这里只在
@@ -398,13 +392,13 @@ lv_obj_t *music_view_local_build(void)
     lv_obj_set_style_pad_all(scr, UI_PAGE_PAD, LV_PART_MAIN);
     lv_obj_set_style_pad_top(scr, UI_TITLEBAR_Y, LV_PART_MAIN);
     /*
-     * ★ 纵向 flex：**标题栏行（固定高）+ 列表（吃掉剩余高度）**。
+     * 纵向 flex：标题栏行（固定高）+ 列表（吃掉剩余高度）。
      *
      * 为什么必须这样分层（2026-10 真机照片）：以前标题和列表是两个都铺满整屏的
      * 兄弟对象，靠列表自己的 `pad_top` 把行"错开"到标题下面 —— 但 **LVGL 裁剪
      * 子对象用的是对象自己的盒子，不算 padding**：列表往上滚时，行会画进那 40 px
      * 的 pad 区，把标题文字整个盖掉（照片里"文件管理"被压掉一半）。
-     * 拆成两个盒子之后，列表的盒子**物理上**就在标题栏下面，滚动永远够不着标题。
+     * 拆成两个盒子之后，列表的盒子物理上就在标题栏下面，滚动永远够不着标题。
      * （MomoTalk 页一直是这么排的，这里对齐它。）
      */
     lv_obj_set_flex_flow(scr, LV_FLEX_FLOW_COLUMN);
@@ -439,7 +433,7 @@ lv_obj_t *music_view_local_build(void)
     lv_obj_set_flex_grow(s_list_col, 1);          /* 高度 = 屏幕剩余；不再是 pad_top 错位 */
     /* pad_top 让开悬到内容区的下半截返回钮（UI_BACK_BTN_DIP）：按钮在 lv_layer_top 上、
      * z 序最高，不让开的话第一行的图标会被它压住、也点不到。
-     * 往上滚的行会滑到按钮**下面**（按钮不透明），这正是蔚蓝档案那种效果。 */
+     * 往上滚的行会滑到按钮下面（按钮不透明），这正是蔚蓝档案那种效果。 */
     lv_obj_set_style_pad_top(s_list_col, UI_BACK_BTN_DIP, LV_PART_MAIN);
     lv_obj_set_style_pad_row(s_list_col, UI_PX_H(8), LV_PART_MAIN);
     lv_obj_set_style_pad_right(s_list_col, UI_PX_W(10), LV_PART_MAIN);   /* 给滚动条让位 */
@@ -465,7 +459,7 @@ lv_obj_t *music_view_local_build(void)
 
     /*
      * 新页面：先把上一次留下的扫描状态作废。
-     * ⚠ 必须 **s_scan_seq++** —— 若上一次页面关掉时还有一个扫描在飞（同一个 seq），
+     * 必须 s_scan_seq++ —— 若上一次页面关掉时还有一个扫描在飞（同一个 seq），
      *   它的结果会被轮询认成"当前目录的结果"画到新页面上：列的是旧目录的文件名，
      *   点下去却按新 s_cur_dir 拼路径 → 放到别的文件去了。
      */

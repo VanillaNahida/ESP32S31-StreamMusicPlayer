@@ -1,23 +1,4 @@
-/*
- * gallery_view.cc —— 图库：图片查看器（显示 + 手势 + 信息弹窗）
- *
- * 交互（需求：双指放大缩小 / 双击放大还原 / 左右滑动切换 / 右上角 ⓘ 看详情）：
- *
- *   双指捏合   LV_EVENT_GESTURE + lv_event_get_gesture_type() == PINCH
- *              缩放 = pinch_base * lv_event_get_pinch_scale()（累计比例）
- *   双击       LVGL 没有内置双击，这里自己判：两次 PRESSED 间隔 < 350 ms 且落点
- *              相距 < 40 px → 在"适应屏幕"与"2×适应屏幕"之间切换
- *   单指拖动   放大后（zoom > fit）用 lv_indev_get_vect() 平移；平移量按图片
- *              与容器的大小差夹紧，拖不出边界
- *   左右滑     未放大时（zoom == fit）才翻页 —— 放大后单指是"平移"，不能又翻页
- *              否则拖过头就换图了。用 lv_indev_get_gesture_dir()（经典手势，
- *              不需要 LV_USE_GESTURE_RECOGNITION；那套只用来认 PINCH）
- *
- * 缩放实现：lv_image_set_scale(obj, 256) = 100%。**不用 transform_scale** ——
- * 那是绘制期变换、要单独一层 ARGB8888 缓冲，2000 px 的图每帧都重算会卡死；
- * lv_image 自己的 scale 是"绘制时按比例取样"，便宜得多（GIF 也一样，它是
- * lv_image 的子类，内部就是拿 draw_buf 当图源）。
- */
+/* 图片浏览、缩放与切换。 */
 #include "gallery_internal.h"
 
 #include <stdio.h>
@@ -39,7 +20,7 @@ static const char *TAG = "gallery";
 /*
  * GIF 的画布上限。1280 = 我们给 LVGL 的 AnimatedGIF.h 打补丁后的 MAX_WIDTH
  * （原值 480，gif.c 里硬判 iCanvasWidth > MAX_WIDTH 就 GIF_TOO_WIDE 直接失败）。
- * ⚠ 托管组件更新会把那个补丁还原成 480，届时宽 GIF 会又开始"load failed" ——
+ * 托管组件更新会把那个补丁还原成 480，届时宽 GIF 会又开始"load failed" ——
  *   下面的日志会把画布尺寸打出来，一眼能看出是不是这个原因。见 docs/gallery.md §12。
  */
 #define GAL_GIF_MAX_W     1280
@@ -85,7 +66,7 @@ static lv_obj_t     *s_btn_next;
 /* 单击（切全屏）：先记时间戳，由 app 的轮询取走（见 gallery_view_take_pending_tap） */
 static uint32_t      s_tap_ms;
 /*
- * 必须**大于**双击窗口（GAL_DBL_MS = 350）：否则"双击放大"的第一下可能在
+ * 必须大于双击窗口（GAL_DBL_MS = 350）：否则"双击放大"的第一下可能在
  * 第二下按到之前就被当成单击、把全屏切了（400 = 350 + 轮询粒度 50 的余量）。
  */
 #define GAL_TAP_DELAY_MS  400
@@ -95,7 +76,7 @@ static lv_point_t s_last_press_pt;
 
 static ui_ba_dialog_t s_info_dlg;
 
-/* ------------------------------------------------------------------ 缩放/平移 */
+/* 缩放/平移 */
 
 static lv_obj_t *active_obj(void)
 {
@@ -190,7 +171,7 @@ static void zoom_set(int zoom)
     apply_zoom();
 }
 
-/* ------------------------------------------------------------------ 释放 */
+/* 释放 */
 
 /* 只放内存（像素/GIF 字节/描述符），不碰 LVGL 对象 */
 static void free_pixels(void)
@@ -226,7 +207,7 @@ static void free_content(void)
     free_pixels();
 }
 
-/* ------------------------------------------------------------------ 手势 */
+/* 手势 */
 
 static void on_gesture(lv_event_t *e)
 {
@@ -259,11 +240,7 @@ static void on_gesture(lv_event_t *e)
         return;
     }
 
-    /*
-     * 左右滑**不再翻页**（2026-10 用户要求）：单指左右滑与双指缩放/拖动会打架 ——
-     * 放大后单指本来就在平移，滑到头就变成"翻到下一张"，手感很糟。
-     * 现在翻页只走左右两侧的箭头按钮。
-     */
+    /* 单指横滑用于平移，翻页使用箭头。 */
     (void)indev;
 }
 
@@ -338,7 +315,7 @@ static void on_size_changed(lv_event_t *e)
     }
 }
 
-/* ------------------------------------------------------------------ 信息弹窗 */
+/* 信息弹窗 */
 
 static void fit_bytes(uint32_t n, char *buf, size_t cap)
 {
@@ -433,7 +410,7 @@ void gallery_view_show_info(void)
     ui_ba_btn(s_info_dlg.btn_row, "好的", true, info_close_cb, &s_info_dlg);
 }
 
-/* ------------------------------------------------------------------ 对外 */
+/* 对外 */
 
 /* 一侧的翻页箭头：圆钮 + 符号，压在图像左/右边缘中间 */
 static void on_arrow_clicked(lv_event_t *e)
@@ -507,7 +484,7 @@ lv_obj_t *gallery_view_create(lv_obj_t *parent)
     lv_obj_align(s_caption, LV_ALIGN_BOTTOM_MID, 0, -UI_PX_H(6));
     lv_label_set_text(s_caption, "");
 
-    /* 左右箭头：半透明圆钮压在图像上（用户要求用它代替左右滑动手势） */
+    /* 翻页按钮覆盖在图片两侧。 */
     s_btn_prev = make_arrow(s_stage, LV_SYMBOL_LEFT, -1);
     s_btn_next = make_arrow(s_stage, LV_SYMBOL_RIGHT, +1);
 
@@ -731,10 +708,10 @@ bool gallery_view_take_pending_tap(void)
 void gallery_view_destroy(void)
 {
     /*
-     * ⚠ 这里**绝对不能**再 lv_obj_delete(s_img/s_gif)：本函数是从最外层 screen 的
+     * 这里绝对不能再 lv_obj_delete(s_img/s_gif)：本函数是从最外层 screen 的
      *   LV_EVENT_DELETE 里调的，而 LVGL 删对象是先删子对象、再给父对象发 DELETE ——
      *   轮到我们时 s_img/s_gif 已经是被释放的内存，再去删就是 use-after-free。
-     *   所以只放**我们自己 malloc 的**像素/GIF 字节/描述符，指针一律清空。
+     *   所以只放我们自己 malloc 的像素/GIF 字节/描述符，指针一律清空。
      */
     free_pixels();
     s_img = NULL;

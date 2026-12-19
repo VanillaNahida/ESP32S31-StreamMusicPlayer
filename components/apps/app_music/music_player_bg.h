@@ -1,12 +1,4 @@
-/*
- * music_player_bg.h —— 播放器页背景图（assets/player_background.jpg）
- *
- * 与首页背景（ui_core/ui_home_bg.cc）同一套做法：JPEG 编译期嵌进固件，
- * 后台任务软解成 RGB565（PSRAM），再当 screen 的 bg_image 贴上。
- *
- * 为什么要单独一个文件：播放器页的 screen 是**每次进页面新建**的（页面销毁时
- * 整个 screen 跟着没了），所以图要在页面建好后再贴一次 —— 见 attach()。
- */
+/* 播放器页背景图（assets/player_background.jpg） */
 #pragma once
 
 #include "lvgl.h"

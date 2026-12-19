@@ -1,12 +1,4 @@
-/*
- * os_http_client.cc —— 自管 302 的同步 HTTP 实现（esp_http_client）
- *
- * 逐字搬自原 online_service.cc 的 HTTP 那一节，只改了两处**名字/结构**上的东西：
- *   1) `s_last_err` 的直接写入改成 os_state_set_last_error()（同一块内存、同一语义）；
- *   2) "相对 Location 拼回主机"两处重复代码抽成 os_http_join_location()
- *      （两个分支的输出逐字等价：loc[0]=='/' 时拼 scheme://host，否则原样拷贝）。
- * 其余 URL、请求头、超时值、日志文案、错误文案一字未动。
- */
+/* 自管 302 的同步 HTTP 实现（esp_http_client） */
 #include "internal/os_http_client.h"
 
 #include <stdio.h>
@@ -121,9 +113,9 @@ const char *net_auth_hdr(void)
 }
 
 /*
- * 打日志用的 URL：**砍掉查询串**。
+ * 打日志用的 URL：砍掉查询串。
  *
- * ★ 账号类接口把 cookie 放在 `?cookie=MUSIC_U=…`（登录凭证，~1.6 KB）。
+ * 账号类接口把 cookie 放在 `?cookie=MUSIC_U=…`（登录凭证，~1.6 KB）。
  *   失败日志里原样打印 = 把账号送人：用户把日志贴出来（贴给同事/贴到群里/贴给 AI）
  *   就等于泄露登录态（2026-10 真机日志里就这样出现过）。
  *   调试需要的只是"哪个接口挂了"，查询串一律不要打。
@@ -170,26 +162,7 @@ void os_http_join_location(const char *cur, const char *loc, char *out, size_t c
     }
 }
 
-/*
- * 哪些失败值得"换一条新连接再发一次"。
- *
- * ★ 2026-11 真机（用户报"网易云封面有时出不来"）：HTTPS 偶发在**握手成功后的
- *   第一次读**就失败，日志是
- *     I esp-x509-crt-bundle: Certificate validated
- *     E esp-tls-mbedtls: read error :-0x0087
- *     E transport_base: esp_tls_conn_read error, errno=I/O error
- *     E HTTP_CLIENT: Incomlete data received, ret=-135, 0/8967 bytes
- *   -0x0087 = -135 = PSA_ERROR_INVALID_ARGUMENT，落在 **PSA 的错误空间**里
- *   （mbedtls 的 SSL 错误码最短也只到 -0x7080，而且 mbedtls_print_error_msg()
- *   对它打不出任何人类可读的解释 —— 日志里那行是空的正是这个原因）。也就是
- *   失败点在 mbedtls 解 TLS record → PSA → ESP 硬件 AES/GCM 驱动那段预编译库，
- *   **不是**网络不通、URL 不对、请求头缺失：同一时刻别的 HTTPS 请求能成，
- *   服务器侧（主机 curl / node）取同一个地址是 200 + 43 KB 正常图片。
- *
- *   所以这里的判据只有两类：①"连接/读写"层面的瞬时失败；② 我们自己的笼统失败。
- *   服务器**明确表态**的失败（非 200、重定向缺 Location、超上限、没内存）不重试 ——
- *   那些重试也只是白白多打三次请求，把失败延迟拖长三倍。
- */
+/* 仅重试瞬时传输错误和通用失败。明确的响应错误、超限或内存不足直接返回。 */
 static bool get_err_retryable(esp_err_t e)
 {
     switch (e) {
@@ -197,15 +170,7 @@ static bool get_err_retryable(esp_err_t e)
     case ESP_ERR_HTTP_FETCH_HEADER:       /* ← 上面那条 -0x0087 走的就是它 */
     case ESP_ERR_HTTP_INCOMPLETE_DATA:    /* 读到一半断流 / ret=-135 */
     case ESP_ERR_HTTP_EAGAIN:             /* 读数据超时（见 HTTP_TIMEOUT_MS 的注释） */
-    /*
-     * 2026-11 真机（用户报"歌曲拉取失败"）：TLS **写**请求失败，但根因在内存 ——
-     *     E esp-aes: Failed to allocate memory
-     *     E esp-tls-mbedtls: write error :-0x0084
-     *     E HTTP_CLIENT: Error write request
-     * 那会儿 Wi-Fi 刚连上、蓝牙正在连 A2DP，内部 RAM 见底，esp-aes 给 DMA 申请
-     * 16 字节对齐的内部缓冲失败（esp_aes_dma_core.c 的 heap_caps_aligned_alloc）。
-     * 这是瞬时压力而不是服务器表态，隔几百毫秒再来一次往往就过了 —— 值得重试。
-     */
+    /* TLS 写入也可能出现瞬时错误。 */
     case ESP_ERR_HTTP_WRITE_DATA:
     case ESP_ERR_TIMEOUT:
     case ESP_FAIL:                        /* esp_http_client_init/perfom 的笼统失败 */
@@ -215,7 +180,7 @@ static bool get_err_retryable(esp_err_t e)
     }
 }
 
-/* 这条 URL 是不是指向**我们自己的 API 服务**（base 地址见 os_account.cc）。
+/* 这条 URL 是不是指向我们自己的 API 服务（base 地址见 os_account.cc）。
  * 只有对自家服务才发 Authorization / cookie —— 302 跳到 CDN 时绝不能带出去。 */
 static bool is_own_api(const char *url)
 {
@@ -226,15 +191,15 @@ static bool is_own_api(const char *url)
 
 /*
  * 一次 GET = 最多四跳（自管 302，见文件头）。
- * `cur` 是**输入输出**：重试时可以从已经解析出来的最终地址继续，
+ * `cur` 是输入输出：重试时可以从已经解析出来的最终地址继续，
  * 不必每次都从 http 重新跳一次 https（历史上 meting 就是这么 302 的）。
- * `cookie` 非空时给**自家 base** 加 `X-Netease-Cookie` 头（语义见头文件）。
+ * `cookie` 非空时给自家 base 加 `X-Netease-Cookie` 头（语义见头文件）。
  */
 /*
- * 从响应体里挑一句人能看懂的原因（**只用于报错**，不做完整 JSON 解析）：
+ * 从响应体里挑一句人能看懂的原因（只用于报错，不做完整 JSON 解析）：
  *   1) 优先取 {"msg":"…"} —— /qq 与网易云两套外壳都有这个字段；
  *   2) 取不到就把 body 开头压成一行。
- * ⚠ body 不一定以 NUL 结尾、也可能不是文本，所以先限长拷进栈上小缓冲再解析。
+ * body 不一定以 NUL 结尾、也可能不是文本，所以先限长拷进栈上小缓冲再解析。
  */
 static void http_reason_of(const char *body, size_t len, char *out, size_t cap)
 {
@@ -294,20 +259,10 @@ static esp_err_t http_get_hops(char *cur, size_t cur_cap, http_verb_t verb,
         cfg.crt_bundle_attach     = esp_crt_bundle_attach;
         cfg.disable_auto_redirect = true;
         cfg.keep_alive_enable     = false;
-        /*
-         * ★ buffer_size 默认只有 512 字节，而它要装下**整个请求行 + 请求头**。
-         *   账号接口把 cookie 塞在 URL 里（MUSIC_U 一个值就 ~550 字符），稍不留神
-         *   就超过 512 → 日志 `E HTTP_CLIENT: Out of buffer` + `GET failed (ESP_FAIL)`，
-         *   表现为"扫码 803 成功了，但账号信息/歌单全拿不到"（2026-10 真机踩了两轮）。
-         *   给到 4 KB，和 static url[NET_URL_MAX = 4096] 对齐。
-         *
-         * ★ 2026-11 服务端改策略后 cookie 从查询串搬到 `X-Netease-Cookie` 头
-         *   （最长 NET_COOKIE_SEND = 2 KB），请求头整段于是又长了一截 ——
-         *   再抬到 8 KB，别在"登录成功但所有账号接口都发不出去"上再踩第三次。
-         */
+        /* 长 Cookie 可能超过默认的 512 B 请求头缓冲。 */
         cfg.buffer_size           = 8192;
         /*
-         * ★★ 光是 buffer_size 不够！IDF 的 esp_http_client.c:1783 把**请求行**
+         * 光是 buffer_size 不够！IDF 的 esp_http_client.c:1783 把请求行
          *   （method + path + "?" + query）拼进 `client->buffer_size_tx`，超了就报
          *   `E HTTP_CLIENT: Out of buffer` 并直接返回 -1 —— 而 **buffer_size_tx 是独立
          *   字段**，默认只有 512，跟 buffer_size 无关。查询串长度现在回归正常
@@ -321,7 +276,7 @@ static esp_err_t http_get_hops(char *cur, size_t cur_cap, http_verb_t verb,
             return ESP_FAIL;
         }
         /*
-         * 访问鉴权 + 账号 cookie：两者都**只对自家 API 基地址**发（见 net_auth_hdr /
+         * 访问鉴权 + 账号 cookie：两者都只对自家 API 基地址发（见 net_auth_hdr /
          * is_own_api）。重定向到 CDN 或第三方时，cookie 一分一毫都不能带出去。
          */
         if (is_own_api(cur)) {
@@ -342,7 +297,7 @@ static esp_err_t http_get_hops(char *cur, size_t cur_cap, http_verb_t verb,
             }
         }
         /*
-         * ★ 2026-11 服务端新策略：cookie 只能走 header（以前拼 `?cookie=<urlencoded>`
+         * 2026-11 服务端新策略：cookie 只能走 header（以前拼 `?cookie=<urlencoded>`
          *   会被 400 拒掉）。调用方通过 hdr_name/hdr_val 传入 —— 网易云是
          *   `X-Netease-Cookie: <压缩后的原始串>`，QQ 音乐是
          *   `X-QQMusic-Credential: base64(JSON)`，两者共用同一条发送路径。
@@ -383,7 +338,7 @@ static esp_err_t http_get_hops(char *cur, size_t cur_cap, http_verb_t verb,
                 os_state_set_last_error(msg);
             } else {
                 /*
-                 * ⚠ url_for_log()：**不能**打整条 URL —— 账号接口的查询串里是登录 cookie。
+                 * url_for_log()：不能打整条 URL —— 账号接口的查询串里是登录 cookie。
                  * 顺手带上堆余量：TLS 的失败里有一半其实是"内部 RAM 没了"
                  * （-0x0084 AES DMA 分不出缓冲 / -0x008D ssl_setup 内存不足），
                  * 有这四列就能当场和网络错误区分开，不用再让用户重烧一遍加日志。
@@ -403,7 +358,7 @@ static esp_err_t http_get_hops(char *cur, size_t cur_cap, http_verb_t verb,
         }
         if (status != 200) {
             /*
-             * ★ 2026-11：把**服务端那句原因**带出来。
+             * 2026-11：把服务端那句原因带出来。
              *   只报"HTTP 422"的时候，界面上只有"收藏失败：服务器返回 HTTP 422"，
              *   根本看不出是参数不对还是凭证过期（QQ 的 add_songs 就踩过：
              *   sidecar 的 list[int] 只认 song_id=，axios 默认写成 song_id[]=，
@@ -444,11 +399,11 @@ static esp_err_t http_get_hops(char *cur, size_t cur_cap, http_verb_t verb,
  * GET 的重试外壳（判据与根因见上面 get_err_retryable 的注释）。
  *
  * 三条纪律：
- *   1) **只重试瞬时失败**，服务器明确表态的（非 200 / 缺 Location / 超上限 / 没内存）
+ *   1) 只重试瞬时失败，服务器明确表态的（非 200 / 缺 Location / 超上限 / 没内存）
  *      立刻返回，别把失败延迟拖三倍；
- *   2) **保留已经解析出来的 URL**：meting 的 http 会 302 到 https，每次重新从 http
+ *   2) 保留已经解析出来的 URL：meting 的 http 会 302 到 https，每次重新从 http
  *      起跳等于多打一个请求（首跳虽然是明文、很快，但也是一次完整建链）；
- *   3) **慢失败不再重试**：`timeout_ms` 是"两次读之间"的上限，一次读超时就是 30 s，
+ *   3) 慢失败不再重试：`timeout_ms` 是"两次读之间"的上限，一次读超时就是 30 s，
  *      叠三次等于 90 s —— 而起播任务 / 歌单刷新都在这条线程上等着。
  */
 static esp_err_t http_request_retry(http_verb_t verb, const char *url,
@@ -475,7 +430,7 @@ static esp_err_t http_request_retry(http_verb_t verb, const char *url,
     for (int attempt = 0; attempt < attempts; attempt++) {
         if (attempt > 0) {
             const unsigned wait_ms = (unsigned)(HTTP_GET_RETRY_BACKOFF_MS * attempt);
-            /* ⚠ url_for_log()：查询串里可能有登录 cookie，不能原样打（见它的注释） */
+            /* url_for_log()：查询串里可能有登录 cookie，不能原样打（见它的注释） */
             ESP_LOGW(TAG, "GET retry %d/%d (%s, wait %u ms): %s", attempt, attempts - 1,
                      esp_err_to_name(ret), wait_ms, url_for_log(cur));
             vTaskDelay(pdMS_TO_TICKS(wait_ms));
@@ -550,7 +505,7 @@ esp_err_t http_download(const char *url, const char *dest, size_t min_size,
         cfg.disable_auto_redirect = true;
         cfg.keep_alive_enable     = false;
         /*
-         * ★ buffer_size 默认只有 512 字节，而它要装下**整个请求行 + 请求头**。
+         * buffer_size 默认只有 512 字节，而它要装下整个请求行 + 请求头。
          *   账号接口把 cookie 塞在 URL 里（MUSIC_U 一个值就 ~550 字符），稍不留神
          *   就超过 512 → 日志 `E HTTP_CLIENT: Out of buffer` + `GET failed (ESP_FAIL)`，
          *   表现为"扫码 803 成功了，但账号信息/歌单全拿不到"（2026-10 真机踩了两轮）。
@@ -558,7 +513,7 @@ esp_err_t http_download(const char *url, const char *dest, size_t min_size,
          */
         cfg.buffer_size           = 4096;
         /*
-         * ★★ 光是 buffer_size 不够！IDF 的 esp_http_client.c:1783 把**请求行**
+         * 光是 buffer_size 不够！IDF 的 esp_http_client.c:1783 把请求行
          *   （method + path + "?" + query）拼进 `client->buffer_size_tx`，超了就报
          *   `E HTTP_CLIENT: Out of buffer` 并直接返回 -1 —— 而 **buffer_size_tx 是独立
          *   字段**，默认只有 512，跟 buffer_size 无关。账号接口把整条 cookie 放在 query

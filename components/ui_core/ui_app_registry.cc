@@ -1,6 +1,4 @@
-/*
- * ui_app_registry.cc —— 桌面 APP 注册表（描述符数组，链接期收集）
- */
+/* ui_app_registry.cc —— 桌面 APP 注册表（描述符数组，链接期收集） */
 #include "ui_app_registry.h"
 
 #include <string.h>

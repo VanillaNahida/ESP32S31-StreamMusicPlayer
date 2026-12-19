@@ -1,18 +1,4 @@
-/*
- * os_playlists.cc —— 歌单：NVS 列表 / 抓取 / 二进制落盘 / 对外三个 API
- *
- * 逐字搬自原 online_service.cc：
- *   nvs_load_ids          732–760
- *   nvs_save_ids          762–787
- *   id_index              789–797
- *   online_playlist_add   960–1003
- *   online_playlist_remove 1005–1024
- *   online_playlist_load  1026–1040
- * 只有两处结构性替换（行为不变）：
- *   - id_index → os_state_playlist_index()（同一个遍历，只是变量搬到了 os_state.cc）；
- *   - nvs_load_ids 的顺序追加 → os_state_playlist_load_one()
- *     （原来靠"直接写 s_ids[s_id_count]"实现，等价）。
- */
+/* 歌单列表持久化和曲目加载。 */
 #include "internal/os_playlists.h"
 
 #include <dirent.h>
@@ -116,8 +102,8 @@ esp_err_t online_playlist_add(const char *id)
     }
 
     /*
-     * ★ 2026-11：meting 代理已下线（`?server=netease&type=playlist` 现在 404），
-     *   歌单改走自建 API 的原生分页接口 —— 与"账号歌单懒加载"复用**同一个**函数
+     * 2026-11：meting 代理已下线（`?server=netease&type=playlist` 现在 404），
+     *   歌单改走自建 API 的原生分页接口 —— 与"账号歌单懒加载"复用同一个函数
      *   （/playlist/track/all?id=&limit=100&offset=…，首屏失败自动退 /playlist/detail）。
      */
     online_song_t *songs =
@@ -170,7 +156,7 @@ esp_err_t online_playlist_add_qq(const char *id)
         return ESP_ERR_INVALID_STATE;
     }
     /*
-     * ★ 网易云与 QQ 的歌单 ID 都是纯数字，**同一个数字可能是两个平台的歌单**。
+     * 网易云与 QQ 的歌单 ID 都是纯数字，同一个数字可能是两个平台的歌单。
      *   所以 QQ 的在 NVS / SD 上统一加前缀 'q'（"q123" → pl_q123.bin），
      *   两边各自增删改查互不影响。调用方传进来的是原始数字（首次添加）或
      *   已带前缀的键（长按"更新"），这里统一剥掉再拼回去。

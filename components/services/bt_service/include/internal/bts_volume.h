@@ -1,21 +1,4 @@
-/*
- * bts_volume.h —— bt_service 内部：AVRCP 绝对音量（esp_bt_audio_vol.h）
- *
- * 为什么单独一个文件：蓝牙音量有两条完全不同的路，别混在一起
- *   1. **AVRCP 绝对音量**（本文件）：我们把 0~100 的音量发给耳机/音箱，
- *      由**对端**去衰减。这是 A2DP 源的标准做法（手机也是这么干的），
- *      好处是对端的音量条/指示灯跟着动，且不占我们 CPU。
- *   2. 软件缩放（audio_output.cc 的 pcm16_scale）：AVRCP 不可用时（CT 没连上、
- *      对端不支持）才退回这条路，逐样本乘系数。
- * 两条路**同时只能有一条生效**，否则音量会被衰减两次（滑到 50% 听感像 25%）。
- *
- * 开关判据就是 bts_volume_avrcp_ok()：它反映"上一次 esp_bt_audio_vol_set_absolute()
- * 是否成功"。esp_bt_audio 在没有 CT ops（没连上 AVRCP Controller）时返回
- * ESP_ERR_INVALID_STATE，我们据此退回软件缩放。
- *
- * ⚠ 本文件的函数可能在**任意任务**调用；esp_bt_audio_vol_set_absolute() 内部只是
- *   往 BTC 投一条 AVRCP 命令（非阻塞），可以在这里直接调。
- */
+/* AVRCP 绝对音量同步。对端不支持时由输出层调节 PCM。 */
 #pragma once
 
 #include <stdbool.h>

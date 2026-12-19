@@ -1,11 +1,4 @@
-/*
- * mm_lyrics_file.h —— 内嵌歌词提取 + 歌词三级查找 + /lrc 落盘
- *
- * 实现见 mm_lyrics_file.cc。对外契约（优先级、失败码、所有权）与拆分前完全一致：
- *   1) 歌曲同目录同名 .lrc
- *   2) <SD 挂载点>/lrc/<同名>.lrc
- *   3) 内嵌 ID3 歌词（取到后**自动落盘**到 2 档的位置）
- */
+/* 内嵌歌词提取 + 歌词三级查找 + /lrc 落盘 */
 #pragma once
 
 #include <stdbool.h>

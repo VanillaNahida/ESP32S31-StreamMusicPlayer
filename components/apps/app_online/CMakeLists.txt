@@ -1,5 +1,4 @@
-# ⚠ SRCS 必须与 src/ 下的 .cc **一一对应**：
-#   漏一个 = 那个文件根本没编（增量构建还会被旧对象掩盖），多一个不存在的 = CMake 直接报错。
+# src 下新增或删除实现文件时同步更新 SRCS。
 idf_component_register(
     SRCS
         "src/app_online.cc"      # 注册 + 页面外壳（控件树）+ 页面销毁收尾
@@ -35,15 +34,7 @@ idf_component_register(
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-missing-field-initializers)
-# ---------------------------------------------------------------------------
-# 歌单详情左卡片的默认封面：assets/cover/pl_default_cover_128x128.bin
-# （烘 128、显示时拉伸到 184：扁平图看不出差别，但省下 34 KB flash）
-#
-# 需求（2026-11 用户）："歌单的默认图片（未加载歌单第一首歌的封面时）使用
-# assets/defalut_cover.png"（文件名就是用户给的，拼写照抄）。
-# 原始像素由 tools/icons/gen_photo.py 按 assets/cover/photos.txt 生成（不要手改 .bin）。
-# 位图 128x128，显示时由 LV_IMAGE_ALIGN_STRETCH 拉到 COVER_SIDE(184)。
-# ---------------------------------------------------------------------------
+# 嵌入歌单详情页的默认封面，源文件由 tools/icons/gen_photo.py 生成。
 set(PL_DEF_COVER "${CMAKE_SOURCE_DIR}/assets/cover/pl_default_cover_128x128.bin")
 if(EXISTS "${PL_DEF_COVER}")
     target_add_binary_data(${COMPONENT_LIB} "${PL_DEF_COVER}" BINARY

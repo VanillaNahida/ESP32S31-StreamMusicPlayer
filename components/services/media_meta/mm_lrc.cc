@@ -1,29 +1,4 @@
-/*
- * mm_lrc.cc —— LRC 歌词解析 + 时间轴 + 编码归一化（UTF-8 / UTF-16 / GBK）
- *
- * 从 media_meta.cc 拆出（拆分蓝图 docs/refactor/05_media_meta.md §6.2）：
- * 原 39、44–296、1604–1629、1950–2104 行。**纯搬迁**，注释随函数一起搬。
- *
- * 歌词解析规则：
- *   - 行首可能有**多个** [mm:ss.xx] / [mm:ss] 标签，每个标签都要生成一行
- *   - 标签之后是歌词文本；[ti:] [ar:] [al:] 等元信息标签忽略
- *   - 解析完按时间排序（LRC 允许乱序）
- *   - 整段没有任何时间标签时按"纯文本歌词"逐行收下，timed=false
- *
- * 编码判定顺序（够用且不误判）：
- *   1) BOM：EF BB BF → UTF-8（跳过）；FF FE → UTF-16LE；FE FF → UTF-16BE；
- *   2) 整段按严格 UTF-8 走一遍：全部合法就当 UTF-8（纯 ASCII 也走这条，
- *      反正两种编码下 ASCII 完全一样）；
- *   3) 否则按 **GBK** 解码（GB2312 是 GBK 子集，同一张表覆盖），
- *      逐字节转成 UTF-8；查不到的字节退化成 '?'。
- *
- * 表在 gbk_table.c（Python 从本机 gbk codec 生成，见文件头注释），
- * 126*191*2 = 48 KB flash，只读常量。
- *
- * 本文件除了 esp_err（错误码）与 esp_log（诊断，TAG 仍是 "media_meta"）之外
- * **不依赖任何 ESP-IDF / 硬件**：下面的解析与编码函数拿到 host 上配一个空
- * esp_log/esp_err 桩就能直接单测（拆分蓝图 §6.3 / §C）。
- */
+/* LRC 歌词解析与时间定位。 */
 #include "internal/mm_lrc.h"
 #include "internal/mm_mem.h"
 

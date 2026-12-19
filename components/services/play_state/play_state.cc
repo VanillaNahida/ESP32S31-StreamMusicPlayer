@@ -1,17 +1,4 @@
-/*
- * play_state.cc —— 播放状态记忆实现（NVS + 防抖落盘任务）
- *
- * 数据布局（NVS namespace "player"）：
- *   "vol"  i32   音量 0~100
- *   "path" str   当前曲目 VFS 路径
- *   "pos"  u32   已播毫秒
- *
- * 落盘策略（flash 寿命 + 实时性的折中，见头文件说明）：
- *   - setter 只改 RAM 并唤醒本模块的任务，返回值立刻拿到；
- *   - 任务醒来后先"多等一会儿"（防抖），期间还有新变化就继续等，
- *     把一段连续操作（按住 VOL+ / 进度每 500 ms 刷新）合并成**一次**写入；
- *   - play_state_commit() 走强制路径：不防抖，立刻写。
- */
+/* 播放状态记忆实现（NVS + 防抖落盘任务） */
 #include "play_state.h"
 
 #include <string.h>
@@ -56,7 +43,7 @@ static int      s_saved_vol = -1;
 static char     s_saved_path[PLAY_STATE_PATH_MAX];
 static uint32_t s_saved_pos;
 
-/* ---------------------------------------------------------------- 落盘 */
+/* 落盘 */
 
 static void ps_flush(void)
 {
@@ -128,7 +115,7 @@ static void play_state_task(void *arg)
         /*
          * 防抖：静默 PLAY_STATE_DEBOUNCE_MS 才真正落盘。
          * 循环条件里先看 s_force：play_state_commit()（暂停/停止/换曲）要求
-         * **立刻**落盘，不能在这里再等一个防抖窗口。
+         * 立刻落盘，不能在这里再等一个防抖窗口。
          */
         while (!s_force &&
                ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(PLAY_STATE_DEBOUNCE_MS)) != 0) {
@@ -152,7 +139,7 @@ static void ps_wake(bool force)
     }
 }
 
-/* ---------------------------------------------------------------- 初始化 */
+/* 初始化 */
 
 esp_err_t play_state_init(void)
 {
@@ -220,7 +207,7 @@ esp_err_t play_state_init(void)
     return ESP_OK;
 }
 
-/* ---------------------------------------------------------------- 音量 */
+/* 音量 */
 
 int play_state_volume_get(int fallback)
 {
@@ -254,7 +241,7 @@ void play_state_volume_set(int percent)
     }
 }
 
-/* ---------------------------------------------------------------- 曲目 / 进度 */
+/* 曲目 / 进度 */
 
 esp_err_t play_state_track_get(char *path, size_t cap, uint32_t *pos_ms)
 {

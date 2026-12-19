@@ -1,23 +1,4 @@
-/*
- * ui_ba.cc —— 碧蓝档案（Blue Archive）风格弹窗工具箱
- *
- * 视觉参照 assets/blue_archive_ui_replica.html。这里只做"外壳 + 控件"，
- * 打开/关闭动画复用 ui_core 的 ui_popup_in()/ui_popup_out()（见 ui_core.cc）。
- *
- * 两个实现要点值得记一笔：
- *
- * 1. **角落的浅蓝几何装饰用 lv_draw_triangle 现画**，不摆旋转/斜切过的方块。
- *    LVGL 的对象变换是"先渲染进 ARGB8888 图层、再整体变换"，一张 400x300 的
- *    卡片每帧要多占 ~470 KB 图层缓冲；而软渲染下卡片在进场动画期间是**逐帧
- *    重绘**的 —— 这个代价在 ESP32-S31 上不值当。三角形是直接画进当前图层的，
- *    只有几十行掩码计算。
- *
- * 2. **按钮的"斜切"（CSS 的 skewX(-14deg)）不能用 transform_skew_x**。
- *    lv_draw_sw.c 的 evaluate() 里写着 "not support skew"：软渲染与 PPA 都
- *    直接拒收带 skew 的图层任务 —— 真用了会看到按钮**整个不画出来**。
- *    这里改成拿两个三角形拼一个平行四边形：左半边与右半边共用同一个 VER
- *    渐变，按行取色，所以中间那条对角线接缝看不出来。
- */
+/* 公共界面控件、装饰层和按压动画。 */
 #include "ui_ba.h"
 #include "ui_core.h"
 #include "ui_metrics.h"
@@ -27,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* ------------------------------------------------------------------ 尺寸 */
+/* 尺寸 */
 
 #define BA_CARD_RADIUS   UI_PX_H(16)
 #define BA_BTN_W         UI_PX_W(144)
@@ -52,7 +33,7 @@ typedef struct {
     void *on_close_user;
     bool  dismissible;
     /*
-     * 已经在"退场动画"里了。关闭必须**幂等**：同一个浮层可能被连点两次 ✕、
+     * 已经在"退场动画"里了。关闭必须幂等：同一个浮层可能被连点两次 ✕、
      * 或者"点空白"与调用方自己的 close 挤在一起 —— 第二次 ui_popup_out()
      * 会在同一个对象上再排一条动画和一个 lv_obj_delete_async。
      * （LVGL 自己也有 is_deleting + 取消重复 async 的兜底，但两条动画互相
@@ -77,7 +58,7 @@ static void ba_ctx_free(lv_event_t *e)
     }
 }
 
-/* ------------------------------------------------------------------ 三角形 / 平行四边形 */
+/* 三角形 / 平行四边形 */
 
 static void ba_tri(lv_layer_t *layer, lv_point_precise_t p0, lv_point_precise_t p1,
                    lv_point_precise_t p2, lv_grad_dir_t dir,
@@ -113,7 +94,7 @@ static void ba_para(lv_layer_t *layer, const lv_area_t *a, int32_t sk,
         return;
     }
     /*
-     * ⚠ 必须显式转 lv_value_precise_t：本工程开了 CONFIG_LV_USE_FLOAT（图库的
+     * 必须显式转 lv_value_precise_t：本工程开了 CONFIG_LV_USE_FLOAT（图库的
      *   双指捏合要 LVGL 手势识别器，而它 depends on LV_USE_FLOAT），于是
      *   lv_value_precise_t 是 float —— 用 int 花括号初始化在 C++ 里是
      *   -Werror=narrowing，直接编译失败。
@@ -164,7 +145,7 @@ static void ba_para_draw(lv_event_t *e)
     ba_para(layer, &in, BA_BTN_SKEW, p->top, p->bottom);
 }
 
-/* ------------------------------------------------------------------ 角落装饰 */
+/* 角落装饰 */
 
 /*
  * 角落的直角三角形：直角边贴着卡片的两条边，斜边朝卡片中心，
@@ -224,10 +205,10 @@ static void ba_deco_draw(lv_event_t *e)
     ba_deco_corner(layer, &a, 0xB9E6FF, 85, true, false);
 }
 
-/* ------------------------------------------------------------------ 卡片外壳 */
+/* 卡片外壳 */
 
 /*
- * 点遮罩空白处关闭。语义与右上角 ✕ 完全一致：**先走调用方的关闭回调**
+ * 点遮罩空白处关闭。语义与右上角 ✕ 完全一致：先走调用方的关闭回调
  * （qr_close() / out_picker_close() / pw_close()…），没有回调才自己关。
  * 不能直接 ui_ba_close_scrim()：那样调用方自己的状态（定时器、指针、缓存的
  * 图片）就没人清了 —— 例如二维码浮层会留下一个还在轮询的定时器。
@@ -280,7 +261,7 @@ ui_ba_dialog_t ui_ba_open_in(lv_obj_t *parent, const char *title, int width_pct,
     lv_obj_t *scrim = lv_obj_create(parent);
     lv_obj_remove_style_all(scrim);
     /*
-     * ★ 遮罩必须**脱离父容器的布局**，并覆盖整个屏幕。
+     * 遮罩必须脱离父容器的布局，并覆盖整个屏幕。
      *
      * 设置页的 screen 本身是 flex column（as_page_shell），scrim 如果只是普通
      * 子对象，会被排到"标题栏 + body"之后、高度按屏幕内容区（432）计算 ——
@@ -300,7 +281,7 @@ ui_ba_dialog_t ui_ba_open_in(lv_obj_t *parent, const char *title, int width_pct,
                     lv_obj_get_content_width(parent) + pad_l + pad_r,
                     lv_obj_get_content_height(parent) + pad_t + pad_b);
     /*
-     * 弹层背景**不压暗**（2026-12 需求）：整屏 rgba 混合在软渲染下是 800×480
+     * 弹层背景不压暗（2026-12 需求）：整屏 rgba 混合在软渲染下是 800×480
      * 逐像素运算，进场/退场期间每帧都要重算。这里只留一个透明遮罩负责
      * "点空白关闭"和挡住下层触摸，视觉上靠卡片自身的对比度。
      */
@@ -323,7 +304,7 @@ ui_ba_dialog_t ui_ba_open_in(lv_obj_t *parent, const char *title, int width_pct,
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_radius(card, BA_CARD_RADIUS, LV_PART_MAIN);
     /*
-     * **不做投影**（2026-12 需求）：LV_DRAW_SW_SHADOW_CACHE_SIZE=0，阴影每帧
+     * 不做投影（2026-12 需求）：LV_DRAW_SW_SHADOW_CACHE_SIZE=0，阴影每帧
      * 重新计算，而进场动画期间卡片本来就逐帧重绘 —— 这块开销与观感收益不成比例。
      */
     lv_obj_set_style_clip_corner(card, true, LV_PART_MAIN);
@@ -338,17 +319,7 @@ ui_ba_dialog_t ui_ba_open_in(lv_obj_t *parent, const char *title, int width_pct,
     }
     d.card = card;
 
-    /* 装饰层：铺满卡片、不参与 flex、不吃点击。
-     * 必须是**第一个**子对象 —— 子对象按创建顺序绘制，这样它压在白底之上、
-     * 文字与按钮之下。
-     *
-     * ⚠ 用 FLOATING 而不是 IGNORE_LAYOUT：卡片是 LV_SIZE_CONTENT 高，而这个
-     *   装饰层是 100% 高 —— IGNORE_LAYOUT 只让它不参与 flex，**仍然**算进
-     *   calc_content_height()（那里只跳过 HIDDEN / FLOATING），于是"卡片多高
-     *   取决于装饰层多高、装饰层多高又取决于卡片多高"就成了自反馈；
-     *   lv_obj_update_layout() 的 `while(scr->scr_layout_inv)` 没有次数上限，
-     *   一旦来回震荡就是 LVGL 任务空转、看门狗超时。FLOATING 会被布局和
-     *   内容尺寸计算一起跳过，正是"覆盖层"该有的语义。 */
+    /* 装饰层最先创建并设为 FLOATING，保持在内容下方且不随卡片滚动。 */
     lv_obj_t *deco = lv_obj_create(card);
     lv_obj_remove_style_all(deco);
     lv_obj_set_size(deco, LV_PCT(100), LV_PCT(100));
@@ -358,7 +329,7 @@ ui_ba_dialog_t ui_ba_open_in(lv_obj_t *parent, const char *title, int width_pct,
     lv_obj_remove_flag(deco, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(deco, ba_deco_draw, LV_EVENT_DRAW_MAIN, NULL);
 
-    /* ---------------- 标题栏 ---------------- */
+    /* 标题栏 */
     lv_obj_t *head = lv_obj_create(card);
     lv_obj_remove_style_all(head);
     lv_obj_set_width(head, LV_PCT(100));
@@ -406,7 +377,7 @@ ui_ba_dialog_t ui_ba_open_in(lv_obj_t *parent, const char *title, int width_pct,
     /* 右上角 ✕ 也走同一套按下反馈（它不走 ui_ba_btn，得自己挂） */
     ui_ba_press_feedback(close, ba_close_clicked, scrim);
 
-    /* ---------------- 内容区 ---------------- */
+    /* 内容区 */
     lv_obj_t *body = lv_obj_create(card);
     lv_obj_remove_style_all(body);
     lv_obj_set_width(body, LV_PCT(100));
@@ -419,7 +390,7 @@ ui_ba_dialog_t ui_ba_open_in(lv_obj_t *parent, const char *title, int width_pct,
     lv_obj_remove_flag(body, LV_OBJ_FLAG_SCROLLABLE);
     d.body = body;
 
-    /* ---------------- 底部按钮行 ---------------- */
+    /* 底部按钮行 */
     lv_obj_t *row = lv_obj_create(card);
     lv_obj_remove_style_all(row);
     lv_obj_set_width(row, LV_PCT(100));
@@ -491,32 +462,7 @@ void ui_ba_on_close(ui_ba_dialog_t *d, void (*cb)(void *user), void *user)
     }
 }
 
-/* ------------------------------------------------------------------ 按下反馈
- *
- * 需求（2026-10 用户）：BA 按钮**按住时渐进式缩小**，松手后**先复原、再执行事件**。
- * 2026-10 第二次需求：**标题栏的返回钮也要一模一样的手感** —— 于是这一套提成
- * 对外入口 `ui_ba_press_feedback()`（声明在 ui_ba.h），弹窗按钮 / 选项行 / ✕ /
- * 返回钮全走它，常量只有这一份（见 ui_core.cc 的 ui_back_button_create）。
- *
- * 实现要点（三条都别改，改了就变形）：
- *   1. 缩放用 `transform_scale_x/y`（LVGL 的单位是 **1/256**，256 = 原尺寸）。
- *      它是**绘制期变换**、不参与布局 —— 所以按钮缩小不会把旁边的按钮挤动，
- *      也不会触发整卡片重排（用宽高做动画就会）。
- *      代价：变换期间 LVGL 会把该对象（含子树）先渲染进一层 ARGB8888 图层，
- *      72 px 的按钮 ≈ 20 KB/帧 —— 只在 120+150 ms 的动画里发生，可以接受。
- *      ⚠ 别改成 `lv_image_set_scale()`：那个只能作用在 **lv_image 对象**上，
- *      对 lv_button 调用等于把 `lv_image_t` 的字段写到一块 `lv_obj_t` 大小的
- *      内存上（本工程 `LV_USE_ASSERT_OBJ=n`，不会被拦下）—— 越界写堆内存，
- *      而且视觉上什么都不会发生（返回钮"按了没反应"就是这么来的）。
- *   2. **用户回调不再挂 CLICKED**，改挂一个自定义事件码：
- *      真实 CLICKED 在松手**那一瞬间**就来，用它直接执行就等于"先执行、后复原"，
- *      与需求相反。所以：PRESSED → 缩小；RELEASED → 放大，动画**跑完**再派发自定义
- *      事件；PRESS_LOST（手指滑出按钮）→ 只复原、不派发。
- *      自定义事件派发时 `lv_event_get_target()/_get_user_data()` 都是正常的，
- *      所以各调用点的写法（含用 user_data 传参的，如 WiFi 密码浮层）不用改。
- *   3. 起动画前先 `lv_anim_delete(var, exec_cb)`：连点/快速点两次不会叠加，
- *      而且**从当前实际缩放值**起步（中途打断也不会跳一下）。
- */
+/* 按下时缩小，松开并恢复原尺寸后再执行回调。 */
 #define BA_SCALE_NORM   256      /* 100% */
 #define BA_SCALE_PRESS  150      /* 按住时 ≈92% */
 #define BA_PRESS_MS     400
@@ -584,8 +530,8 @@ static void ba_attach_click(lv_obj_t *obj, lv_event_cb_t cb, void *user)
 }
 
 /*
- * ★ 对外入口：给任意可点对象挂上"按下缩小 + 复原后才回调"。
- *   弹窗按钮 / 选项行 / ✕ / **标题栏返回钮**（ui_core.cc）全走这一份实现 ——
+ * 对外入口：给任意可点对象挂上"按下缩小 + 复原后才回调"。
+ *   弹窗按钮 / 选项行 / ✕ / 标题栏返回钮（ui_core.cc）全走这一份实现 ——
  *   常量、时长、缓动、事件顺序只有一处，改手感就改这里，各处一定一致。
  *   on_click 传 NULL 就是"只要按下反馈、不要回调"。
  */
@@ -597,7 +543,7 @@ void ui_ba_press_feedback(lv_obj_t *obj, lv_event_cb_t on_click, void *user)
     /* 缩放的枢轴放正中：LVGL 默认也是中心，这里写明，免得以后被别处改掉 */
     lv_obj_set_style_transform_pivot_x(obj, LV_PCT(50), LV_PART_MAIN);
     lv_obj_set_style_transform_pivot_y(obj, LV_PCT(50), LV_PART_MAIN);
-    /* 起始缩放**显式**写成 100%：别依赖默认值 —— `ba_btn_scale_to()` 会读当前值当动画
+    /* 起始缩放显式写成 100%：别依赖默认值 —— `ba_btn_scale_to()` 会读当前值当动画
      * 起点，默认值若不是 256，第一次按下的动画就会从错误的比例开始（跳一下）。 */
     lv_obj_set_style_transform_scale_x(obj, BA_SCALE_NORM, LV_PART_MAIN);
     lv_obj_set_style_transform_scale_y(obj, BA_SCALE_NORM, LV_PART_MAIN);
@@ -607,7 +553,7 @@ void ui_ba_press_feedback(lv_obj_t *obj, lv_event_cb_t on_click, void *user)
     ba_attach_click(obj, on_click, user);
 }
 
-/* ------------------------------------------------------------------ 卡片内控件 */
+/* 卡片内控件 */
 
 lv_obj_t *ui_ba_btn_styled(lv_obj_t *row, const char *text, int style,
                            lv_event_cb_t cb, void *user)
@@ -769,7 +715,7 @@ lv_obj_t *ui_ba_text(lv_obj_t *parent, const char *text)
     return l;
 }
 
-/* ------------------------------------------------------------------ 二次确认 */
+/* 二次确认 */
 
 static struct {
     ui_ba_dialog_t dlg;
@@ -778,7 +724,7 @@ static struct {
 } s_cfm;
 
 /*
- * 待弹出的确认请求。**必须拷一份参数**：调用方常常传栈上的临时缓冲
+ * 待弹出的确认请求。必须拷一份参数：调用方常常传栈上的临时缓冲
  * （例如"删除「xxx」这条记录？"是就地 snprintf 出来的），而这个请求要
  * 等到手指抬起来才真正使用它们。
  */
@@ -847,18 +793,7 @@ static void cfm_build_from_req(void)
                      s_req.danger ? BA_STYLE_DANGER : BA_STYLE_CONFIRM, cfm_ok_clicked, NULL);
 }
 
-/*
- * ★ 二次确认**不能**在按压期间建浮层 —— 这是 AGENTS §14.6 记的那个坑：
- *   LVGL 在按压期间会不断重新命中手指下的对象（lv_indev.c 的 pointer_search_obj，
- *   行对象没有 PRESS_LOCK 就会被换掉），而松手时 indev_proc_release() 会
- *   **无条件**补发一个 CLICKED（只跳过 short_click）。于是"长按列表行 → 弹确认框"
- *   这条路上，那个补发的 CLICKED 会落到刚建好的确认框上：
- *     - 落在遮罩上 → "点空白关闭"把确认框自己关掉（用户看到一闪而过）；
- *     - 落在按钮上 → **当场执行**那个动作，最坏是没确认就把记录删了。
- *   所以这里和 app_online 的长按菜单用同一招：先把请求参数存下来，
- *   用 lv_async_call 每轮查一次手指状态，**等手指抬起来**再真正建浮层。
- *   从 CLICKED 里调用的场合手指已经抬起，这个循环一轮就过，没有额外延迟。
- */
+/* 松开后再创建确认层，避免按压期间 LVGL 重新命中其他对象。 */
 static void cfm_open_deferred(void *arg)
 {
     (void)arg;
@@ -880,7 +815,7 @@ void ui_ba_confirm_ex(const char *title, const char *msg, const char *ok_text,
 {
     ui_ba_close(&s_cfm.dlg);        /* 同一时间只留一个（已经弹出来的立刻收掉） */
 
-    /* 参数要**拷一份**：msg 常常是调用方栈上的临时缓冲，而这里要延后到松手才用 */
+    /* 参数要拷一份：msg 常常是调用方栈上的临时缓冲，而这里要延后到松手才用 */
     snprintf(s_req.title, sizeof(s_req.title), "%s", (title && title[0]) ? title : "通 知");
     snprintf(s_req.msg, sizeof(s_req.msg), "%s", msg ? msg : "");
     snprintf(s_req.ok_text, sizeof(s_req.ok_text), "%s", (ok_text && ok_text[0]) ? ok_text : "确认");

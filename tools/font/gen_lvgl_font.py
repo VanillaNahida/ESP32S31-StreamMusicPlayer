@@ -71,11 +71,9 @@ SPECS = [
     (SUBSET_TTF, "ui_font_sc16.c",   "ui_font_sc16",   SIZE, 4, True),
     (JP1_TTF,    "ui_font_jp1_16.c", "ui_font_jp1_16", SIZE, 4, False),
     (JP2_TTF,    "ui_font_jp2_16.c", "ui_font_jp2_16", SIZE, 2, False),
-    # ★ 生僻字/补充表：2bpp（同 jp2 的理由——省一半体积；LVGL 未压缩路径支持 2bpp）
+    # 补充字形使用 2 bpp。
     (DICT_TTF,   "ui_font_dict16.c", "ui_font_dict16", SIZE, 2, False),
-    # ★ 22 px 大标题字体（2026-11 UI 重构稿）：只收 GB2312 第一级，4 bpp，不并图标。
-    #   体积实测 1.02 MB（字体本身），fallback 到 16 px 主字体链 —— 生僻字只是小一号，
-    #   不会缺字。字号/取舍的来历见 assets/UIDesign/ 与 docs/ui-refactor-2026-11.md。
+    # 22 px 标题字体只包含 GB2312 一级字，使用 4 bpp。
     (LV1_TTF,    "ui_font_sc22.c",   "ui_font_sc22",   22, 4, False),
 ]
 
@@ -155,9 +153,7 @@ def main() -> int:
                      f"  （子集字体由 tools/font/gen_subset.py 生成）")
 
     syms = [c for c in symbol_codepoints() if c >= 0xF000]
-    # 只把私用区（0xF000+）交给 FontAwesome：LVGL 的列表里还有 0x2022(•) 这类
-    # 来自 Montserrat 的普通标点，FontAwesome 里没有，交过去 lv_font_conv 会直接报错；
-    # 这些标点在汉字字体（GB2312）里本来就有。
+    # 仅私用区使用 FontAwesome，通用标点沿用正文字体。
     print(f"图标码点 : {len(syms)} 个（来自 {SYMBOL_HDR.name}，私用区）")
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)

@@ -1,13 +1,4 @@
-/*
- * mm_lyrics_file.cc —— 歌词查找（三级）与落盘 + 独立 .lrc 文件
- *
- * 从 media_meta.cc 拆出（拆分蓝图 docs/refactor/05_media_meta.md §6.2）：
- * 原 1578–1750 行。**纯搬迁**，注释随函数一起搬。
- *
- * ⚠ 优先级与落盘路径一个字都不能变（蓝图 R9）：同目录 .lrc → <SD>/lrc/<同名>.lrc
- *   → 内嵌 ID3（取到后**自动写入 /lrc**，下次直接命中第二档）。
- *   落盘失败只告警，不影响返回；目录不存在时 mkdir（已存在返回 EEXIST，忽略）。
- */
+/* 歌词查找（三级）与落盘 + 独立 .lrc 文件 */
 #include "internal/mm_lyrics_file.h"
 #include "internal/mm_mem.h"
 
@@ -48,7 +39,7 @@ void mm_lyrics_free(char *text)
     free(text);
 }
 
-/* ---------------------------------------------------------- 歌词查找/落盘 */
+/* 歌词查找/落盘 */
 
 /* "/sdcard/xx/yy.mp3" → "/sdcard/lrc" */
 bool mm_lyrics_dir_for(const char *audio_path, char *dir, size_t cap)
@@ -104,7 +95,7 @@ esp_err_t mm_lyrics_load(const char *audio_path, lrc_t *out)
         }
     }
 
-    /* 3) 内嵌歌词：解析 + **落盘到 /lrc**，下次直接命中第 2 档 */
+    /* 3) 内嵌歌词：解析 + 落盘到 /lrc，下次直接命中第 2 档 */
     char     *text = NULL;
     esp_err_t ret  = mm_embedded_lyrics(audio_path, &text);
     if (ret != ESP_OK) {

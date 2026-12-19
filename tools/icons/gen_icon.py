@@ -307,12 +307,7 @@ def main() -> int:
         if not a.png:
             sys.exit("要么给一个 PNG/SVG 源，要么用 --manifest")
         job = (a.png, a.name, a.size)
-        # ★ 单文件形式的两个坑（2026-10 真机踩过，直接编不过）：
-        #   ① --name 是**符号名**（C 标识符），不是文件名 —— 传成 "back.png"
-        #      会生成 `const lv_image_dsc_t back.png`，带点，编译期就炸；
-        #   ② 本仓库的默认输出 components/ui_core/ui_icons.c 是**全项目图标合集**，
-        #      单文件形式会把它**整个覆写**成一个图标（其余全丢）→ 一堆 undefined。
-        #   所以：符号名一律校验；往默认输出里写单个图标必须显式 --force。
+        # 单图名称须为合法 C 标识符，输出不得覆盖全量 ui_icons.c。
         jobs.append(job)
 
     for _, name, _ in jobs:

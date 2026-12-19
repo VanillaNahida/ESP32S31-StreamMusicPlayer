@@ -1,21 +1,4 @@
-/*
- * camera_service.cc —— 板载 DVP 摄像头：640x480 预览 + JPG 拍照
- *
- * 采集链路（全部在工作任务里，core 0）：
- *   board manager "camera" 设备（esp_video / DVP）
- *     → VIDIOC_ENUM_SENSOR_FMT 找 640x480 YUV422（OV3660=YUYV，SC101IOT=UYVY）
- *     → VIDIOC_S_SENSOR_FMT 切 sensor 档位
- *     → VIDIOC_S_FMT / REQBUFS / mmap / STREAMON
- *     → DQBUF → YUV422→RGB565（预览双缓冲）→ QBUF
- *     → 有拍照请求时：同一帧 → esp_new_jpeg → /sdcard/camera/IMG_xxxx.jpg
- *
- * 关键取舍：
- *   - 不在 LVGL 任务里做任何 V4L2/JPEG/文件 IO，否则预览一卡就是整屏卡住；
- *   - 用 sensor 的 YUV422 档而不是 OV3660 的硬件 JPEG 档：本板可能装
- *     SC101IOT（只有 YUV），统一软件编码才能两种模组都出 640x480 JPG；
- *   - DQBUF 设 200 ms 超时，stop 时最多等一个超时周期就能退出，不会把
- *     LVGL 任务永久卡在 ioctl 上。
- */
+/* DVP 采集、RGB565 预览和 JPEG 拍照。 */
 #include "camera_service.h"
 
 #include <dirent.h>
@@ -98,7 +81,7 @@ static volatile bool     s_hmirror = true;
 static volatile uint32_t s_flip_gen = 1;
 static uint32_t          s_flip_applied;
 
-/* ------------------------------------------------------------------ 小工具 */
+/* 小工具 */
 
 static void set_error(const char *fmt, ...)
 {
@@ -129,7 +112,7 @@ static esp_err_t apply_flip(int fd)
     return ioctl(fd, VIDIOC_S_EXT_CTRLS, &ctrls);
 }
 
-/* ------------------------------------------------------------------ 拍照 */
+/* 拍照 */
 
 static void scan_index(const char *dir)
 {
@@ -267,7 +250,7 @@ fail:
     return false;
 }
 
-/* ------------------------------------------------------------------ 预览转换 */
+/* 预览转换 */
 
 /*
  * YUV422 → RGB565（BT.601 全范围，与 V4L2 默认 quantization=DEFAULT 的
@@ -321,7 +304,7 @@ static void yuv422_to_rgb565(const uint8_t *src, int stride, uint16_t *dst, int 
     }
 }
 
-/* ------------------------------------------------------------------ V4L2 打开/关闭 */
+/* V4L2 打开/关闭 */
 
 static esp_err_t camera_open(cam_ctx_t *ctx)
 {
@@ -510,7 +493,7 @@ static void camera_close(cam_ctx_t *ctx)
     }
 }
 
-/* ------------------------------------------------------------------ 采集循环 */
+/* 采集循环 */
 
 static void publish_frame(cam_ctx_t *ctx, const uint8_t *src, size_t bytesused)
 {
@@ -529,7 +512,7 @@ static void publish_frame(cam_ctx_t *ctx, const uint8_t *src, size_t bytesused)
     s_seq = seq + 1;
 }
 
-/* ------------------------------------------------------------------ 任务 */
+/* 任务 */
 
 static void camera_task(void *arg)
 {
@@ -617,7 +600,7 @@ static void camera_task(void *arg)
     vTaskDeleteWithCaps(NULL);   /* WithCaps 栈必须用对应的删除 API 释放 */
 }
 
-/* ------------------------------------------------------------------ 对外 */
+/* 对外 */
 
 esp_err_t camera_service_start(void)
 {

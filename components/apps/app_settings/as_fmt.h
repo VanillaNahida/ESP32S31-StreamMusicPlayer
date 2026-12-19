@@ -1,13 +1,4 @@
-/*
- * as_fmt.h —— 设置页的**纯逻辑**格式化（不依赖 LVGL，可 host 单测）
- *
- * 只做"数值 → 人看的字符串"这一件事，整数运算、不碰浮点
- * （本工程 newlib 是 nano 配置，printf 不支持 %f；而且 -Werror 下
- *   `%f` 还牵扯 newlib 的 float printf 配置，改完就得重配 sdkconfig）。
- *
- * 原来这些函数散在 app_settings.cc 的"存储 / 关于本机"两段里，
- * 拆出来是为了让它们能被独立编译/单测（见 docs/refactor/06_app_settings.md §6.3）。
- */
+/* 设置页的纯逻辑格式化（不依赖 LVGL，可 host 单测） */
 #pragma once
 
 #include <stdint.h>

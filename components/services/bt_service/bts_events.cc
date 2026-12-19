@@ -5,7 +5,7 @@
  * （bt_service_set_media_ctrl_cb）原样搬来：五个分支的判断、名字"只增不减"的策略、
  * NVS 写入时机、日志文案全部与拆分前逐字一致。
  *
- * ⚠ 回调跑在蓝牙栈（BTC）任务上下文：`bts_name_save` / `bts_settings_save_last` 会写
+ * 回调跑在蓝牙栈（BTC）任务上下文：`bts_name_save` / `bts_settings_save_last` 会写
  *   flash，`bt_service_refresh_bonded` 会查配对表 —— 它们原来就在这里做，位置没动。
  */
 
@@ -19,7 +19,7 @@
 #include "esp_bt_audio_media.h"
 #include "esp_bt_audio_stream.h"
 #include "esp_gap_bt_api.h"
-/* ⚠ FreeRTOS.h 必须在 stream_buffer.h 之前（xStreamBufferReset / pdPASS 用得到） */
+/* FreeRTOS.h 必须在 stream_buffer.h 之前（xStreamBufferReset / pdPASS 用得到） */
 #include "freertos/FreeRTOS.h"
 #include "freertos/stream_buffer.h"
 
@@ -58,7 +58,7 @@ void bts_audio_event_cb(esp_bt_audio_event_t event, void *event_data, void *user
         const esp_bt_audio_event_device_discovered_t *d =
             (esp_bt_audio_event_device_discovered_t *)event_data;
         /*
-         * ⚠ 过滤无效 BDA：真机日志里查询会吐出一条**全 0 地址**
+         * 过滤无效 BDA：真机日志里查询会吐出一条全 0 地址
          *   （`Scanned device: 00:00:00:00:00:00`），原来是直接进列表的 ——
          *   用户点了它必然连不上，还会占掉一个设备槽（BT_DEV_MAX）。
          */
@@ -70,17 +70,10 @@ void bts_audio_event_cb(esp_bt_audio_event_t event, void *event_data, void *user
         }
         bt_dev_t *e = bts_dev_find(d->addr, true);
         if (e) {
-            /*
-             * ★ 名字"只增不减"（2026-10 修"扫描时设备名有时变成 MAC 地址"）：
-             *   一次查询会对**同一台设备上报多包**，而名字（EIR / 异步
-             *   read_remote_name 的结果）往往**不在第一包里**。
-             *   原来是每包都无条件重写 e->name，后面只要再来一包不带名字的，
-             *   就会把已经拿到的好名字**覆盖成 MAC**（看起来"名字一会儿有一会儿没有"）。
-             *   现在：有名字才写；仍然没名字（从没见过）才退回地址显示。
-             */
+            /* 扫描结果缺少名称时保留已缓存的设备名。 */
             if (d->name[0] && strncmp(e->name, d->name, sizeof(e->name)) != 0) {
                 snprintf(e->name, sizeof(e->name), "%s", d->name);
-                /* 名字**只有**扫描里拿得到：立刻缓存到 NVS，否则下次开机自动连
+                /* 名字只有扫描里拿得到：立刻缓存到 NVS，否则下次开机自动连
                  * 这台设备时（不扫描）界面上只会显示 MAC 地址。 */
                 bts_name_save(d->addr, e->name);
             }
@@ -131,15 +124,15 @@ void bts_audio_event_cb(esp_bt_audio_event_t event, void *event_data, void *user
             /* 记住这台设备：下次开机自动连它（需求） */
             bts_settings_save_last(st->addr);
             bt_service_refresh_bonded();
-            /* ★ 连接状态机收尾：清目标、停超时/重试定时器、置 BT_ST_CONNECTED */
+            /* 连接状态机收尾：清目标、停超时/重试定时器、置 BT_ST_CONNECTED */
             bts_conn_on_connected(st->addr);
         } else {
             bts_streaming = false;
             bts_stream    = NULL;
             /*
-             * ★ 先问连接状态机："这个断开是不是我正在连的那台失败了？"
+             * 先问连接状态机："这个断开是不是我正在连的那台失败了？"
              *   - 是：它自己安排重试（保持 BT_ST_CONNECTING）或收尾成
-             *     BT_ST_CONNECT_FAILED；这里**不要**再改 bts_state。
+             *     BT_ST_CONNECT_FAILED；这里不要再改 bts_state。
              *   - 否：普通掉线/主动断开，按原逻辑回 READY。
              */
             if (!bts_conn_on_disconnected(st->addr)) {
@@ -161,7 +154,7 @@ void bts_audio_event_cb(esp_bt_audio_event_t event, void *event_data, void *user
             }
             /* 协商到的实际码流参数：采样率跟音源不一致会有音高偏差，
              * 先打出来，方便对照；重采样留给下一步（esp_asrc）。
-             * channels 是声道**位掩码**，popcount 才是声道数。 */
+             * channels 是声道位掩码，popcount 才是声道数。 */
             esp_bt_audio_stream_codec_info_t info = {};
             if (esp_bt_audio_stream_get_codec_info(st->stream_handle, &info) == ESP_OK) {
                 bts_rate     = (int)info.sample_rate;
@@ -171,14 +164,7 @@ void bts_audio_event_cb(esp_bt_audio_event_t event, void *event_data, void *user
                          (unsigned)info.bits, (unsigned)info.frame_size);
             }
             ESP_LOGI(TAG, "streaming, PCM buffer %d bytes", (int)PCM_BUF_BYTES);
-            /*
-             * 把当前音量下发给对端（AVRCP 绝对音量）。
-             * 放在这里而不是"连接成功"那一刻：AVRCP Controller 是在 ACL 建链之后
-             * 才连上的，连接事件那会儿多半还没就绪（set_absolute 会返回
-             * ESP_ERR_INVALID_STATE）；A2DP 流启动时它必然已经在了。
-             * 不这么做的话，用户在扬声器下把音量调到 30% 再切蓝牙，耳机仍按它
-             * 自己的音量放 —— 一耳朵就是巨响。
-             */
+            /* 等待音频流就绪后同步音量，避免连接初期 AVRCP 尚未可用。 */
             bts_volume_reapply();
             break;
         }
@@ -199,7 +185,7 @@ void bts_audio_event_cb(esp_bt_audio_event_t event, void *event_data, void *user
     case ESP_BT_AUDIO_EVENT_VOL_ABSOLUTE: {
         /*
          * 对端（耳机按键 / 手机）通过 AVRCP 改了绝对音量。
-         * 注意这里是**蓝牙栈任务上下文**：只同步状态，别碰 LVGL、别再回发 AVRCP
+         * 注意这里是蓝牙栈任务上下文：只同步状态，别碰 LVGL、别再回发 AVRCP
          * （回发会触发对端再发一次通知 = 来回打乒乓）。
          */
         const esp_bt_audio_event_vol_absolute_t *v =

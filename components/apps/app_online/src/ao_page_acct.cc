@@ -1,18 +1,4 @@
-/*
- * ao_page_acct.cc —— 第 0 页「我的歌单」（账号歌单 + 每日推荐）
- *
- * 版式见 ao_view.h（列表 / 详情两种），这里只负责"填什么内容"：
- *   列表：每日推荐（QQ 是每日30首 + 私人雷达）+ 账号歌单
- *   详情：每日推荐/某个账号歌单的歌曲（懒加载 + 分页），左卡片是歌单名 + 首曲封面
- *
- * 未登录时不再在本页塞"扫码登录"的大块占位 —— 登录/退出统一收到第 3 页「账号」，
- * 这里只留一句提示 + 一个"去账号页"的入口（重构指南：账号单独一页）。
- *
- * 账号歌单详情是**懒加载 + 分页**：打开时按 trackCount 一次性 calloc（指针从此不变），
- * 只取当前页需要的那一段（见 ao_model.cc 的 ao_lazy_*）。
- *
- * 时间一律由本文件取好再传给模型（模型不 include LVGL）：`lv_tick_get()`。
- */
+/* 第 0 页「我的歌单」（账号歌单 + 每日推荐） */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,7 +29,7 @@ static ao_view_t s_view;
  * qq-provider.md §5.4）—— 每次请求都是新的 30 首，所以"每次进来都是新歌单"。
  * 用户要的是"今天的 30 首"，于是这里按日期落盘：同一天命中、换天失效。
  *
- * ⚠ 缓存只对**在线歌单**有意义的两种推荐生效（每日推荐 / 每日30首）；
+ * 缓存只对在线歌单有意义的两种推荐生效（每日推荐 / 每日30首）；
  *   私人雷达是"滚动推荐"，故意不缓存。
  */
 #define DAILY_CACHE_PREFIX "qq30_"
@@ -159,16 +145,13 @@ static void acct_feed_clicked(lv_event_t *e)
 {
     const int kind = (int)(intptr_t)lv_event_get_user_data(e);
     ao_collect_ctx_clear();       /* 推荐列表不是可编辑歌单 */
-    /*
-     * 先把"当前队列属于谁"抹掉：请求在途的那 1~2 秒里屏幕上是"载入中"，
-     * 而不是上一份列表（2026-11 用户报"两家的每日推荐/私人雷达串了"）。
-     */
+    /* 请求期间清空队列归属，避免旧列表被误认成新结果。 */
     ao_queue_key_reset();
     ao_acct_feed_enter(kind);
     ao_detail_mark_request(lv_tick_get());   /* 超时兜底计时（见 ao_detail_wait_rows） */
 
     /*
-     * ★ 先看"今天有没有抓过"：QQ 的每日30首在服务端是随机的，不缓存的话
+     * 先看"今天有没有抓过"：QQ 的每日30首在服务端是随机的，不缓存的话
      *   同一个入口反复进出会一直换歌单（用户 2026-11 反馈）。
      */
     if (ao_daily_cache_take(kind)) {
@@ -208,7 +191,7 @@ static bool acct_is_fav_playlist(const online_acct_playlist_t *p)
 }
 
 /*
- * 「我喜欢的音乐」卡片封面要用的那首歌：**最近收藏的那一首**（见
+ * 「我喜欢的音乐」卡片封面要用的那首歌：最近收藏的那一首（见
  * online_last_liked_song_set，播放器页点亮红心时记下来的）。
  * 不是它 / 没有记录 / 音源对不上（这台机器现在登的是另一家）→ 返回 NULL，
  * 调用方退回"歌单第一首"的老口径。
@@ -247,7 +230,7 @@ static void acct_pl_clicked(lv_event_t *e)
     ao_acct_pl_enter(idx);
     ao_detail_mark_request(lv_tick_get());   /* 超时兜底计时 */
     /*
-     * ★ 懒加载：先按"歌单总首数"把缓冲分配好（指针从此不变），**只取第一页**；
+     * 懒加载：先按"歌单总首数"把缓冲分配好（指针从此不变），只取第一页；
      *   其余等用户翻页时按需取（见 ao_lazy_fetch_if_needed）。
      */
     if (!ao_lazy_begin(p->id, (size_t)p->track_count)) {
@@ -279,7 +262,7 @@ static void acct_reload_clicked(lv_event_t *e)
     }
     /*
      * 两种情况分开处理：
-     *   1) 缓冲里还是**别的东西**（别的歌单 / 搜索结果）→ 重建懒加载缓冲；
+     *   1) 缓冲里还是别的东西（别的歌单 / 搜索结果）→ 重建懒加载缓冲；
      *   2) 只是"这一页没取到"（缓冲就是本歌单、已经载入若干首）→ 保留已载入的，
      *      只清掉失败标记重新补页。
      */
@@ -306,7 +289,7 @@ void ao_acct_leave_detail(void)
 }
 
 /*
- * 重新拉当前账号歌单详情的**第一页**（删除成功后用）。
+ * 重新拉当前账号歌单详情的第一页（删除成功后用）。
  * 直接复用"点开歌单"那条路：ao_lazy_begin 会把队列换成空壳（旧的交给播放器接管）。
  */
 void ao_acct_detail_refresh(void)
@@ -346,7 +329,7 @@ void ao_acct_rebuild(void)
     lv_obj_clean(list);
 
     /*
-     * ★ "当前判定未登录"时再读一次 NVS 里的 cookie：开机时内存可能尚未加载（NVS 里已有凭证），
+     * "当前判定未登录"时再读一次 NVS 里的 cookie：开机时内存可能尚未加载（NVS 里已有凭证），
      *   那一次读不到并不代表没登录过（见 online_netease_cookie_reload 的说明）。
      */
     if (!ao_logged_in()) {
@@ -355,7 +338,7 @@ void ao_acct_rebuild(void)
     const bool in = ao_logged_in();
     ao_login_name_sync();
 
-    /* ---------------- 详情：每日推荐 / 某个账号歌单的歌曲 ---------------- */
+    /* 详情：每日推荐 / 某个账号歌单的歌曲 */
     if (ao_acct_detail()) {
         const size_t pls_n = ao_acct_pls_count();
         const int sel = ao_acct_sel();
@@ -402,8 +385,8 @@ void ao_acct_rebuild(void)
         ao_pages_sync_detail(0, true);
 
         /*
-         * ★ 只画"这一份歌确实属于当前详情"的时候（ao_detail_key_matches）。
-         *   否则点开第二个歌单时会把**上一个歌单的歌**先顶上来。
+         * 只画"这一份歌确实属于当前详情"的时候（ao_detail_key_matches）。
+         *   否则点开第二个歌单时会把上一个歌单的歌先顶上来。
          */
         if (ao_detail_key_matches()) {
             const size_t shown = ao_queue_count();
@@ -424,7 +407,7 @@ void ao_acct_rebuild(void)
             online_song_t *songs = ao_queue_songs();
             /*
              * 封面：默认是"歌单第一首"；但如果这个歌单是「我喜欢的音乐」，
-             * 换成**最近收藏的那一首**（用户 2026-11 的要求）。
+             * 换成最近收藏的那一首（用户 2026-11 的要求）。
              */
             const online_song_t *fav_cover =
                 (sel >= 0 && (size_t)sel < pls_n) ? acct_fav_cover_song(&ao_acct_playlists(NULL)[sel])
@@ -440,8 +423,8 @@ void ao_acct_rebuild(void)
                 ao_view_set_cover(&s_view, fav_cover ? fav_cover : &songs[0]);
             }
             /*
-             * 这一页**还没取满**、而且**不确认已经到歌单末尾** → 转圈 + 按需补页。
-             * ⚠ 判据不能写成"总数 > 已画的"，因为总数可能未知（trackCount 缺失）。
+             * 这一页还没取满、而且不确认已经到歌单末尾 → 转圈 + 按需补页。
+             * 判据不能写成"总数 > 已画的"，因为总数可能未知（trackCount 缺失）。
              */
             const bool at_end = (ao_songs_total() > 0) ? (shown >= ao_songs_total())
                                                        : (shown >= ao_queue_cap());
@@ -471,7 +454,7 @@ void ao_acct_rebuild(void)
         return;
     }
 
-    /* ---------------- 列表模式 ---------------- */
+    /* 列表模式 */
     ao_pages_sync_detail(0, false);
 
     /* 未登录：一句提示 + 一个去账号页的入口（登录本身在第 3 页） */
@@ -543,7 +526,7 @@ void ao_acct_rebuild(void)
         acct_make_pl_row(list, pls[i].name, sub, first, divider, acct_pl_clicked, (int)i);
     }
 
-    /* 列表还没到：转圈（用户要求："加载歌单这里也要转圈 + 加载出来再显示"） */
+    /* 等待歌单时显示加载动画。 */
     if (ao_acct_pls_busy() && pls_n == 0) {
         ao_loading_rows(list, NULL);      /* 用轮换的加载文案 */
         return;

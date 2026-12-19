@@ -1,19 +1,4 @@
-/*
- * ao_pages.cc —— **通用 LVGL 层**：页面骨架（四页 tab + 左右滑动切页）+ 控件工厂
- *
- * 版面出处：assets/UIDesign/在线音乐主界面.svg（顶栏 / 页签 / 下划线 / 列表行）。
- *
- * 实现要点（每条都踩过坑）：
- *   1) 四页并排放在 s_host 里（LVGL 把子对象裁剪在父对象范围内），切页 = 直接
- *      把四页的 x 摆到目标位置。**不做滑动过渡动画**（2026-12 需求，与
- *      ui_router 的页面切换一致），点页签/横滑立刻换页。
- *   2) **页签下划线**是页签容器里的一个独立对象（IGNORE_LAYOUT，不参与 flex），
- *      每次切页按当前页签的真实坐标重新摆 —— 文字宽度随语言/字号变，不能写死。
- *   3) **详情模式**：页签收起、宿主从 y=118 上移到 y=88（设计稿里详情页的清单就从
- *      88 起）、标题换成"歌单"。此模式下禁止切页（返回键先回列表）。
- *   4) ao_make_row / ao_fill_song_rows_range 这些**旧卡片风格**的工厂保留给搜索页
- *      （搜索页有自己的参考稿，这次不动它）。
- */
+/* 在线音乐各页共用的布局和导航。 */
 #include "ao_pages.h"
 
 #include <stdio.h>
@@ -49,7 +34,7 @@ static int       s_page_cur;     /* 当前页 0..3 */
 static int32_t   s_page_off;     /* 当前平移量（px）—— 上一次摆好的位置 */
 static bool      s_detail;       /* 是否在歌单详情模式 */
 
-/* ================================================================ 骨架 / 切页 */
+/* 骨架 / 切页 */
 
 static void pager_gesture(lv_event_t *e)
 {
@@ -100,7 +85,7 @@ static void tab_style(lv_obj_t *l, bool active)
  *
  * 宽度取 min(页签文字宽, 44 px)：设计稿里 4 个字的"我的歌单"下划线是 44 px 宽，
  * 2 个字的"账号/搜索"是 34 px —— 也就是"不到 44 就跟着文字宽度走"。
- * 坐标用**绝对坐标相减**：页签容器是绝对定位的，直接算相对位置最容易出错。
+ * 坐标用绝对坐标相减：页签容器是绝对定位的，直接算相对位置最容易出错。
  */
 static void underline_update(void)
 {
@@ -128,7 +113,7 @@ static void underline_update(void)
     if (w < D_X(12)) {
         w = D_X(12);
     }
-    /* lv_obj_set_pos 是相对**内容区**（扣掉 padding）算的，页签容器有 pad_top/pad_left，
+    /* lv_obj_set_pos 是相对内容区（扣掉 padding）算的，页签容器有 pad_top/pad_left，
      * 所以先把 padding 减掉，下划线才会真的落在页签文字正下方 */
     const int32_t pad_l = lv_obj_get_style_pad_left(s_tabs, LV_PART_MAIN);
     const int32_t pad_t = lv_obj_get_style_pad_top(s_tabs, LV_PART_MAIN);
@@ -299,7 +284,7 @@ void ao_pages_clear(void)
     s_detail = false;
 }
 
-/* ================================================================ 通用控件工厂 */
+/* 通用控件工厂 */
 
 void ao_online_row_clicked(lv_event_t *e)
 {
@@ -401,7 +386,7 @@ static void song_row_long_pressed(lv_event_t *e)
     if (idx < 0 || (size_t)idx >= ao_queue_count() || s_collect_pending) {
         return;
     }
-    /* ★ 只记录目标 + 排一个异步调用：浮层等手指抬起来再建（见 collect_deferred） */
+    /* 只记录目标 + 排一个异步调用：浮层等手指抬起来再建（见 collect_deferred） */
     s_collect_idx     = idx;
     s_collect_pending = true;
     lv_async_call(collect_deferred, NULL);
@@ -418,7 +403,7 @@ void ao_fill_song_rows_range(lv_obj_t *list, size_t first, size_t count)
         lv_obj_t *row = ao_make_row(list, LV_SYMBOL_AUDIO, accent,
                                     songs[idx].title, songs[idx].artist);
         /*
-         * ★ 点歌用 **SHORT_CLICKED** 而不是 CLICKED：LVGL 松手时会**无条件**补发 CLICKED
+         * 点歌用 SHORT_CLICKED 而不是 CLICKED：LVGL 松手时会无条件补发 CLICKED
          *   （长按之后也补），那样"长按收藏"会顺手把这首歌放起来。
          */
         lv_obj_add_event_cb(row, ao_online_row_clicked, LV_EVENT_SHORT_CLICKED,
@@ -500,13 +485,7 @@ void ao_page_rows_flat(lv_obj_t *list, int which, int page, int pages)
     }
 }
 
-/*
- * 详情页顶部的"‹ 返回上一级"行（保留给"同一页里换内容但不想动头部"的场景）。
- *
- * ★ 必须由**页容器**持有，**不能放进可滚动的列表里**（2026-10 用户报
- *   "歌单的返回按钮为什么会跟着滑动"）。重构后歌单详情改用全局返回钮 +
- *   ui_back_button_set_handler()，这个工厂只剩兼容用途。
- */
+/* 详情页内返回上一级，保留页面头部。 */
 lv_obj_t *ao_make_back_label(lv_obj_t *parent, const char *text, lv_event_cb_t cb)
 {
     lv_obj_t *l = lv_label_create(parent);

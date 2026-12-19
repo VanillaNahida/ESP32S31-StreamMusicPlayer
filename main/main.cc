@@ -40,7 +40,7 @@
  * 让链接器把 ime_dict_stub.c.obj 从 libmain.a 里拉出来。
  *
  * 静态库只按"当前未定义的符号"收成员，而 liblvgl_pinyin_ime.a 排在 libmain.a
- * **之后**：等轮到它时才发现缺 _binary_dict_pinyin_dat_start，
+ * 之后：等轮到它时才发现缺 _binary_dict_pinyin_dat_start，
  * 可 libmain.a 已经处理完了，那个成员永远拉不出来 → undefined reference。
  * 这里主动引用一次（used 防止被优化掉），成员就会被收进来（见 ime_dict_stub.c）。
  */
@@ -98,20 +98,7 @@ static void on_bt_media_ctrl(int cmd, void *user)
     app_music_on_media_ctrl(cmd);
 }
 
-/*
- * 开机期内存遥测。
- *
- * 为什么必须打：2026-10 启动崩溃（Wi-Fi `init nvs: failed, ret=101` = NO_MEM，
- * 蓝牙控制器 `orca_ems_env_init malloc pool failed` 之后在错误路径里 panic）
- * 根因是**内部 RAM 不够**，但没有数字就只能在改动之间猜。这行日志把
- * "内部 RAM 当前/历史最低 + PSRAM 当前"摊开，下一次任何内存相关的现象都能当场定位。
- *   内部 RAM 是关键：Wi-Fi / 蓝牙的协议栈与控制器的内存池、DMA 缓冲**只能放内部 RAM**
- *   （普通 malloc 只有 > CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL(4096) 才落 PSRAM，
- *   小于它的块虽然优先内部、内部不够时也会回落到 PSRAM，见 CONFIG_SPIRAM_USE_MALLOC）。
- *
- *   largest（最大连续块）比 free 更能说明"还分不分得出东西"：碎片化时
- *   free 看着还有几十 KB，largest 只有 1 KB，AES DMA 照样失败。
- */
+/* 记录启动阶段的内存变化，定位内部堆消耗。 */
 static void log_heap(const char *where)
 {
     ESP_LOGI(TAG, "heap[%s]: internal free=%u min=%u largest=%u dma=%u | psram free=%u", where,
@@ -126,7 +113,7 @@ static void log_heap(const char *where)
  * 运行期心跳（2026-11-16 加）。
  *
  * 用户的报障是"跑一阵子之后才崩"（233 s / 253 s 的 TLS 失败），开机那几个
- * log_heap() 检查点看不到这种**运行期泄漏/碎片化**。这里每 60 s 打一行，
+ * log_heap() 检查点看不到这种运行期泄漏/碎片化。这里每 60 s 打一行，
  * 崩溃前最后一行就是现场的堆快照，不用再让用户重烧一版加日志。
  */
 #define HEAP_BEAT_MS (60 * 1000)
@@ -140,21 +127,7 @@ static void heap_beat_cb(void *arg)
 /* 起射频前要求的最低内部 RAM（实测 Wi-Fi 协议栈 + 蓝牙控制器池子要几十 KB） */
 #define RADIO_MIN_INTERNAL (32 * 1024)
 
-/* Wi-Fi / 蓝牙后台初始化（设置页会轮询状态，这里失败也不致命）。
- * 两者的总开关状态存在各自服务的 NVS 里：关着时 init 直接返回
- * ESP_ERR_INVALID_STATE 且不做任何初始化（射频/内存都不占）。
- *
- * ★ 这一步结束 = "开机初始化完成"：main() 里的启动图（assets/init.jpg）就是等这个
- *   信号才淡出、露出首页的（见 splash.h）。所以**两个 init 无论成功失败都要走到底**，
- *   最后一行必须调 boot_splash_init_done()，否则启动图要等到 SPLASH_MAX_MS 才消失。
- *
- * ★★ 开跑之前先看内部 RAM（2026-10 加）：射频初始化在内部 RAM 不足时**不是干净地
- *   返回错误，而是会把控制器搞崩** —— 实测日志是
- *     `[E] EMS: r_orca_ems_env_init malloc pool failed` → `[E] CTRL: orca_ems_env_init failed`
- *     → `Guru Meditation ... olc_if_page_scan_deinit / r_olc_deinit`（蓝牙栈在初始化
- *     失败的错误路径里解引用空指针），整机重启。
- *   宁可不启动射频（本地曲库/播放不受影响），也不能让开机变成重启循环。
- */
+/* 无线服务在后台初始化，设置页轮询就绪状态。 */
 static void radio_init_task(void *arg)
 {
     (void)arg;
@@ -174,16 +147,7 @@ static void radio_init_task(void *arg)
     }
     log_heap("radio:wifi");
 
-    /*
-     * ★ 2026-10 实测的崩溃顺序就是这两步连着的：
-     *     `esp_wifi_init: ESP_ERR_NO_MEM` → `wifi_init: Failed to deinit Wi-Fi`
-     *     → `[E] EMS: r_orca_ems_env_init malloc pool failed`
-     *     → `Guru Meditation ... r_olc_deinit`（蓝牙栈在初始化失败的错误路径里空指针）
-     *   Wi-Fi 初始化失败时它自己的 deinit 也可能失败（上面那条日志），失败的协议栈
-     *   未必把内部 RAM 还干净 —— 这时候再拉蓝牙控制器，等于把最后一点内存也赌上去。
-     *   所以：**Wi-Fi 因内存失败 / 此刻内部 RAM 已经很低，就不要再试蓝牙**。
-     *   代价只是没有蓝牙（本地与在线播放都不依赖它），换来的是不会整机重启。
-     */
+    /* Wi-Fi 初始化失败时检查内部内存，避免紧接着启动蓝牙导致崩溃。 */
     if ((wret == ESP_ERR_NO_MEM ||
          heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < RADIO_MIN_INTERNAL) &&
         bt_service_is_enabled()) {
@@ -209,7 +173,7 @@ static void radio_init_task(void *arg)
 /*
  * 板载 ADC 按键回调。
  *
- * 运行在 iot_button 的 esp_timer 周期任务上下文（**不是** LVGL 任务），
+ * 运行在 iot_button 的 esp_timer 周期任务上下文（不是 LVGL 任务），
  * 所以这里只能做非阻塞的轻动作：ui_volume_key_step() 内部只累加计数，
  * 真正的音量下发 + 右侧音量条弹出由 ui_core 的 LVGL 定时器完成。
  *
@@ -245,7 +209,7 @@ extern "C" void app_main(void)
     boot_mark("bsp_init");
 
     /*
-     * 开机启动图：**先把解码任务发出去**（assets/init.jpg，800x480 JPEG 软解成
+     * 开机启动图：先把解码任务发出去（assets/init.jpg，800x480 JPEG 软解成
      * RGB565 要几百毫秒），让它与下面这一串初始化并行跑 —— 等屏幕起来时图通常
      * 已经就绪，于是"屏幕一亮就是这张图"（见 splash.cc）。
      */
@@ -263,7 +227,7 @@ extern "C" void app_main(void)
     boot_mark("play_state_init");
 
     /*
-     * 板载 codec / 播放服务：**留在显示之前**是有意的 ——
+     * 板载 codec / 播放服务：留在显示之前是有意的 ——
      *  ① 这两步吃内部 RAM 最多（ASRC 缓冲、解码器），先做能保证内存最宽松；
      *  ② 它们不碰 SD，耗时是百毫秒级，不是"黑屏几秒"的元凶。
      * 真正慢的 SD 挂载 / 曲库 / 在线目录已经挪到第一帧之后（见下面）。
@@ -277,7 +241,7 @@ extern "C" void app_main(void)
 
     /*
      * ================= 显示链路（决定"第一帧"什么时候出来）=================
-     * 从这里到 boot_splash_early_show() 之间**只放必须的**：
+     * 从这里到 boot_splash_early_show() 之间只放必须的：
      * 面板/LVGL 起来之后立刻铺第一帧，剩下的初始化都在画面后面做。
      */
     ESP_ERROR_CHECK(lvgl_adapter_init());
@@ -292,17 +256,17 @@ extern "C" void app_main(void)
     boot_mark("lvgl up");
 
     /*
-     * ★ 第一帧：启动图 + 底部状态行。ui_core 还没建，所以用独立的 screen
+     * 第一帧：启动图 + 底部状态行。ui_core 还没建，所以用独立的 screen
      *   （见 splash.cc 的 boot_splash_early_show）。以前这一帧要等
      *   SD 挂载 + 曲库 + 在线目录 + ui_core_init 全跑完才出 —— 也就是用户说的
      *   "开机黑屏很久"。
      */
     if (esp_lv_adapter_lock(-1) == ESP_OK) {
         /*
-         * ⚠ 早期屏那行状态文字用的是 UI_FONT_TEXT，而 ui_font_text 是**运行期才填**的
+         * 早期屏那行状态文字用的是 UI_FONT_TEXT，而 ui_font_text 是运行期才填的
          *   可写副本 —— 在 ui_font_init() 之前它是全零的 lv_font_t，渲染到文字就跳到
          *   地址 0（Instruction access fault / MCAUSE=1 / MTVAL=0，栈里只有
-         *   lv_font_get_glyph_dsc）。所以 boot_splash_early_show() **自己**先调
+         *   lv_font_get_glyph_dsc）。所以 boot_splash_early_show() 自己先调
          *   ui_font_init()（幂等），别再在它之前建带文字的控件。
          */
         boot_splash_early_show();
@@ -310,7 +274,7 @@ extern "C" void app_main(void)
     }
     boot_mark("first frame");
 
-    /* ================= 以下是"画面之后"的慢初始化 ================= */
+    /* 以下是"画面之后"的慢初始化 */
 
     boot_splash_set_status("正在挂载存储卡…");
     bsp_sdcard_mount();
@@ -321,7 +285,7 @@ extern "C" void app_main(void)
      * 放在首帧之后是刻意的 —— 它会装 USB PHY、起两个任务，
      * 挂在开机关键路径上只会白白拖慢第一帧。
      * 插上声卡后播放器页的输出弹窗会多出一行「USB 声卡」；
-     * 播放中被拔出则**立即**切回板载（见 usb_audio_service.cc 顶部说明）。
+     * 播放中被拔出则立即切回板载（见 usb_audio_service.cc 顶部说明）。
      */
     if (usb_audio_init() != ESP_OK) {
         ESP_LOGW(TAG, "usb_audio_init failed (USB 声卡不可用)");
@@ -357,7 +321,7 @@ extern "C" void app_main(void)
     /*
      * UI 框架：状态栏 / 控制中心 / 手势 / 首页（全部在 LVGL 任务上下文建）。
      *
-     * 建完**在同一个锁里**立刻盖上启动图（assets/init.jpg）+ Toast "正在初始化..."：
+     * 建完在同一个锁里立刻盖上启动图（assets/init.jpg）+ Toast "正在初始化..."：
      * 两件事之间不能松锁，否则 LVGL 会先渲染一帧首页 —— 用户看到的就是"首页闪一下
      * 再被盖住"。启动图在最上层（状态栏/返回键/首页都在它下面）；Toast 对象是
      * ui_core_init() 建的，而 ui_toast() 靠 lv_obj_move_foreground() 把自己提到启动图
@@ -385,30 +349,7 @@ extern "C" void app_main(void)
     log_heap("after ui+splash");
     boot_mark("ui+splash");
 
-    /*
-     * Wi-Fi / 蓝牙：初始化要几百毫秒（蓝牙更久），放后台任务里做。
-     * 这一步**就是"开机初始化完成"的判据**：main/splash.cc 的启动图一直盖在首页上，
-     * 等这个任务最后调 boot_splash_init_done() 才淡出（见 splash.h）。
-     * 设置页另有自己的"初始化中…"轮询显示，与此无关。
-     *
-     * ⚠ 这个任务**必须钉在蓝牙协议栈任务（BTC）所在的那个核上**，而且优先级
-     *   要低于它（BTC = configMAX_PRIORITIES - 6 ≈ 19，这里只用 3）。
-     *
-     *   原因（实测过一次"开机无限重启"，别再改回去）：
-     *   上游 esp_bt_audio 的经典蓝牙初始化有竞态 ——
-     *     bt_audio_a2dp_src_init() 调完 esp_a2d_source_init()（它只是往 BTC
-     *     投递一条消息，**不等 BTC 执行完**）就紧接着注册 SBC codec 的 SEP；
-     *   而 esp_a2d_source_register_stream_endpoint() 用 btc_av.c 里的
-     *   `g_a2dp_on_deinit` 做门禁 —— 这个标志的**初值是 true**，只有 BTC 任务
-     *   处理完 BTC_AV_SRC_API_INIT_EVT 才会置成 false。
-     *   两块核并行跑时我们这条线程一定先跑到 SEP 注册，于是拿到
-     *   ESP_ERR_INVALID_STATE，被组件里的 ESP_ERROR_CHECK 变成 abort：
-     *     ESP_ERROR_CHECK failed: esp_err_t 0x103 (ESP_ERR_INVALID_STATE)
-     *     func: bt_audio_a2dp_src_init  expression: a2dp_src_register_sbc_sep(seid)
-     *   钉到同一个核之后，btc_transfer_context() 投递消息会立刻抢占本任务
-     *   （同核高优先级唤醒 → 立即切换），BTC 把 INIT 事件整条处理完才轮到我们
-     *   继续往下走，竞态窗口就是 0。
-     */
+    /* 无线初始化任务固定到蓝牙指定核心。任务结束时通知启动页淡出。 */
     xTaskCreatePinnedToCore(radio_init_task, "radio_init", 10 * 1024, NULL, 3, NULL,
                             CONFIG_BT_BLUEDROID_PINNED_TO_CORE);
 

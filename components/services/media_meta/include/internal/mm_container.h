@@ -1,16 +1,4 @@
-/*
- * mm_container.h —— 音频容器参数探测（MP3 / FLAC / WAV / ADTS-AAC）
- *
- * 实现见 mm_probe.cc。这里只有"读文件 + 解析头部"：
- *   - 纯解析部分（mm_mp3_parse_header / mm_probe_fill_bitrate）不碰 IO，
- *     可以脱离真机单测（拆分蓝图 §6.3）；
- *   - mm_probe_audio() 按**魔数**分派（不看扩展名 —— 用户的文件扩展名经常撒谎），
- *     是 media_meta_probe_audio() 的实现。
- *
- * 对外的 media_meta_probe_mp3 / media_meta_probe_audio / media_meta_audio_data_offset
- * 在 media_meta.cc 里转发。audio_service 起播时靠它拿本地曲目的时长/码率，
- * 行为不能变。
- */
+/* 音频容器参数探测（MP3 / FLAC / WAV / ADTS-AAC） */
 #pragma once
 
 #include <stdbool.h>

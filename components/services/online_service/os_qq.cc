@@ -1,18 +1,4 @@
-/*
- * os_qq.cc —— QQ 音乐：凭证（NVS + base64 头）+ 临期刷新 + 带凭证的请求
- *
- * 与 os_login.cc（网易云 cookie）是**并列**的两套登录态：
- *   网易云：X-Netease-Cookie: MUSIC_U=…; __csrf=…       （浏览器 cookie 串）
- *   QQ    ：X-QQMusic-Credential: base64(JSON)          （SDK 的 Credential 对象）
- * 两者都只对自家 API base 发（见 os_http_client.cc 的 is_own_api）。
- *
- * 实现要点：
- *   1) 凭证**整份 JSON** 存 NVS（单条字符串）。解析出来的字段只用于"要不要刷新"、
- *      拼路径（musicid / encryptUin）和显示，不复制到别处；
- *   2) 刷新是**串行**的（本模块所有调用都在工作线程里，没有并发）；
- *      临期门槛 = 到期前 10%，且距上次尝试至少 30 分钟（服务端也按账号限频 30 s）；
- *   3) 401/403 只置"已失效"标志，不删凭证（见 os_qq.h 文件头）。
- */
+/* QQ 音乐凭证存储和登录。 */
 #include "internal/os_qq.h"
 
 #include <stdio.h>
@@ -51,7 +37,7 @@ static int64_t s_create_time;
 static int64_t s_expires_in;
 static int64_t s_last_refresh_ms;
 
-/* ---------------------------------------------------------------- 内部 */
+/* 内部 */
 
 /*
  * 把一份凭证 JSON 解析进内存态（不落盘）。
@@ -90,7 +76,7 @@ static esp_err_t cred_apply(const char *json)
     }
     cJSON_Delete(root);
 
-    /* ⚠ json 可能就是 s_cred 自己（os_qq_cred_load 直接解析 NVS 读进的那块）：
+    /* json 可能就是 s_cred 自己（os_qq_cred_load 直接解析 NVS 读进的那块）：
      *   snprintf 的源与目标重叠是未定义行为，这种情况就别再拷一遍。 */
     if (json != s_cred) {
         snprintf(s_cred, sizeof(s_cred), "%.*s", (int)sizeof(s_cred) - 1, json);
@@ -123,7 +109,7 @@ static void cred_clear_mem(void)
     s_expired     = false;
 }
 
-/* ---------------------------------------------------------------- 凭证 */
+/* 凭证 */
 
 bool os_qq_cred_load(void)
 {
@@ -328,7 +314,7 @@ esp_err_t os_qq_refresh_if_needed(void)
     const cJSON *cred = data ? cJSON_GetObjectItemCaseSensitive(data, "credential") : NULL;
     esp_err_t ret = ESP_ERR_INVALID_RESPONSE;
     if (cJSON_IsObject(cred)) {
-        /* ★ 先落盘再用：刷新已经发生，丢了响应就只能重新扫码（服务端有托管兜底，
+        /* 先落盘再用：刷新已经发生，丢了响应就只能重新扫码（服务端有托管兜底，
          *   但设备能自己保住的就自己保住）。 */
         char *txt = cJSON_PrintUnformatted(cred);
         if (txt) {
@@ -342,12 +328,12 @@ esp_err_t os_qq_refresh_if_needed(void)
     return ret;
 }
 
-/* ---------------------------------------------------------------- 请求 */
+/* 请求 */
 
 /*
  * 发一次带凭证的 QQ 请求。
  *
- * ★ 头必须成对发：
+ * 头必须成对发：
  *     X-QQMusic-Credential: <base64>
  *     X-QQMusic-Credential-Encoding: base64
  *   服务端 parser（ncm-api 的 qq-credential.js）只在第二个头说 base64 时才解码，
@@ -384,7 +370,7 @@ static esp_err_t qq_request(http_verb_t verb, const char *path, bool with_cred, 
     /*
      * http_get_hops() 对非 200 只留一句"服务器返回 HTTP %d"（body 丢掉）。
      * 401/403 就是凭证失效 —— 记下来，让调用方映射成"请重新扫码"，
-     * 但**别在这里删凭证**：也可能是服务端自己 502 或网络抖动。
+     * 但别在这里删凭证：也可能是服务端自己 502 或网络抖动。
      */
     const char *why = os_state_last_error();
     if (why && (strstr(why, "HTTP 401") || strstr(why, "HTTP 403"))) {

@@ -1,17 +1,4 @@
-/*
- * ao_page_account.cc —— 第 3 页「账号」（assets/UIDesign/账号页面.svg）
- *
- * 页面职责很窄：**管理登录状态**。
- *   已登录：账号信息卡（头像/昵称/状态胶囊/UID+歌单数）+ 切换账号 / 退出登录
- *   未登录：同一张卡显示"未登录" + 一个"扫码登录"主按钮
- *
- * 为什么单独一页而不是塞进「我的歌单」：歌单页只关心内容，登录/退出属于账号管理；
- * 重构指南也要求"新增一个单独的账号页面，用来管理用户登录等"。
- *
- * ⚠ 所有按钮回调都**只发请求**，绝不在回调里重建页面 —— 重建会把正在派发事件的
- *   按钮删掉（LVGL 里就是 use-after-free）。结果回来时由 ao_result 调
- *   ao_account_rebuild()，那时才是安全的重建时机。
- */
+/* 第 3 页「账号」（assets/UIDesign/账号页面.svg） */
 #include <stdio.h>
 #include <string.h>
 
@@ -118,7 +105,7 @@ static void build_avatar(lv_obj_t *card, bool logged_in)
         lv_obj_remove_flag(body, LV_OBJ_FLAG_SCROLLABLE);
     }
 
-    /* 白 55% 的 2 px 描边：作为**兄弟**对象画在头像上面，不会被 clip_corner 裁掉 */
+    /* 白 55% 的 2 px 描边：作为兄弟对象画在头像上面，不会被 clip_corner 裁掉 */
     lv_obj_t *ring = lv_obj_create(card);
     lv_obj_remove_style_all(ring);
     lv_obj_set_pos(ring, AVATAR_X, AVATAR_Y);
@@ -176,7 +163,7 @@ static void build_card(lv_obj_t *page, bool logged_in)
     lv_obj_remove_flag(dot, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t *pl = lv_label_create(pill);
-    /* ⚠ 必须是中文字体：montserrat 里没有汉字，用它渲染"已登录"就是三个方框 */
+    /* 必须是中文字体：montserrat 里没有汉字，用它渲染"已登录"就是三个方框 */
     lv_obj_set_style_text_font(pl, UI_FONT_SMALL, LV_PART_MAIN);
     lv_obj_set_style_text_color(pl, lv_color_hex(logged_in ? AO_C_ACCENT : 0xB8C2CC),
                                 LV_PART_MAIN);

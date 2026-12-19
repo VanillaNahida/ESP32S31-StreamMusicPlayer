@@ -2,9 +2,9 @@
  * bts_state.cc —— bt_service 内部：共享状态 + 查询访问器 + 地址工具
  *
  * 从 bt_service.cc 132–158（状态定义）与 186–216 / 1210–1235 / 1264–1269 /
- * 1370–1375（工具与访问器）原样搬来：**只改名（s_xxx → bts_xxx）**，语句没动。
+ * 1370–1375（工具与访问器）原样搬来：只改名（s_xxx → bts_xxx），语句没动。
  *
- * ⚠ 绝不要在这里（或本组件任何地方）调 esp_bt_mem_release()：那会把控制器的内存
+ * 绝不要在这里（或本组件任何地方）调 esp_bt_mem_release()：那会把控制器的内存
  *   永久归还，之后再也 init 不回来，而需求是"开关能来回切"
  *   （见 bt_service.cc 的 bt_service_deinit 注释）。
  */
@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* ------------------------------------------------------------ 共享状态定义 */
+/* 共享状态定义 */
 
 volatile bt_state_t bts_state = BT_ST_UNINIT;
 volatile bool       bts_inited;
@@ -34,7 +34,7 @@ volatile int      bts_rate;
 volatile int      bts_channels;
 volatile uint32_t bts_dropped;
 
-/* ------------------------------------------------------------ 地址工具 */
+/* 地址工具 */
 
 void bt_service_addr_str(const uint8_t bda[6], char *buf, size_t cap)
 {
@@ -68,7 +68,7 @@ bt_dev_t *bts_dev_find(const uint8_t *bda, bool create)
     return d;
 }
 
-/* ------------------------------------------------------------ 查询访问器 */
+/* 查询访问器 */
 
 bool bt_service_is_ready(void)
 {

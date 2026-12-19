@@ -1,11 +1,4 @@
-/*
- * ao_view.cc —— 歌单页的两种版式（列表 / 详情）实现，见 ao_view.h 的结构图
- *
- * 坐标全部来自设计稿（800x480 参考像素）：
- *   列表模式：hint (54,16)；清单 (42,88) 704 宽
- *   详情模式：左列 (44,4) 184 宽；清单 (264,0) 496 宽
- *   左列内部：封面 184x184（圆角 18）、歌单名 y=216、副标题 y=238、播放全部 y=264
- */
+/* 歌单页的两种版式（列表 / 详情）实现，见 ao_view.h 的结构图 */
 #include "ao_view.h"
 
 #include <string.h>
@@ -42,7 +35,7 @@
 
 /*
  * 内置默认封面（assets/defalut_cover.png）的边长 = 显示尺寸。
- * ⚠ 必须与 COVER_SIDE 一致：位图是**按显示尺寸烘的**（assets/cover/photos.txt +
+ * 必须与 COVER_SIDE 一致：位图是按显示尺寸烘的（assets/cover/photos.txt +
  *   tools/icons/gen_photo.py），运行期不做缩放。
  */
 #define PL_DEF_COVER_SIDE  128
@@ -124,30 +117,21 @@ static void build_left(ao_view_t *v)
     lv_obj_set_size(left, LEFT_W, LEFT_H);
     lv_obj_remove_flag(left, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(left, LV_OBJ_FLAG_HIDDEN);
-    /*
-     * 左列改成**竖排 flex**：封面 → 歌单名 → 副标题 → 播放全部。
-     *
-     * 需求（2026-11 用户）："封面上不需要写文字，文字放在封面下面，且页数和歌单标题
-     * 不要挤在一起，要自适应位置"。
-     *   - 以前歌单名/副标题是写死 y=216 / y=240 的绝对坐标，22 px 的歌单名行高 ~30 px，
-     *     正好和副标题贴在一起；
-     *   - 现在由 flex 排版 + 各自的 margin_top 控制间距：歌单名占多高，副标题就从它下面
-     *     接着排，永远不会压在一起。整列在左侧 44~228、顶部 y=4 处。
-     */
+    /* 左列用纵向 flex 排列封面、歌单信息和播放按钮。 */
     lv_obj_set_flex_flow(left, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(left, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_all(left, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_row(left, 0, LV_PART_MAIN);
 
-    /* ---- 封面卡片：**上面一个字都没有**，只有图 ---- */
+    /* ---- 封面卡片：上面一个字都没有，只有图 ---- */
     lv_obj_t *cover = lv_obj_create(left);
     lv_obj_remove_style_all(cover);
     lv_obj_set_size(cover, COVER_SIDE, COVER_SIDE);
     ao_style_cover_card(cover, COVER_R);
     /*
-     * 圆角靠 clip_corner 裁子对象：lv_image 自己的 radius 样式**不会裁图**
+     * 圆角靠 clip_corner 裁子对象：lv_image 自己的 radius 样式不会裁图
      * （LVGL 只按对象矩形贴图，圆角是背景的事）。真封面与内置默认封面都是它的子对象，
-     * 于是两者的圆角**完全一致**（同一半径、同一裁切路径）——见下面的两个 lv_image。
+     * 于是两者的圆角完全一致（同一半径、同一裁切路径）——见下面的两个 lv_image。
      */
     lv_obj_set_style_clip_corner(cover, true, LV_PART_MAIN);
     lv_obj_remove_flag(cover, LV_OBJ_FLAG_SCROLLABLE);
@@ -329,7 +313,7 @@ void ao_view_detail_mode(ao_view_t *v, const char *name, const char *desc)
         lv_label_set_text(v->desc, desc ? desc : "");
     }
     /*
-     * ⚠ 封面上**不再写任何文字**（2026-11 用户）：歌单名/页码都只在卡片下方那两行里。
+     * 封面上不再写任何文字（2026-11 用户）：歌单名/页码都只在卡片下方那两行里。
      *   以前这里还会把同样的文字塞进封面占位卡的 ph_title / ph_sub，现在删掉了。
      */
 }

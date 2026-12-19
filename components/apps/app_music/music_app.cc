@@ -1,15 +1,4 @@
-/*
- * music_app.cc —— 对外门面：5 个 API + APP 注册 + 两个常驻定时器
- *
- * 从 app_music.cc 的 305–318、1312–1315、2306–2314、2321–2374、3502–3619 搬出来。
- *
- * ★ 对外符号（app_music.h 里声明，app_online.cc / main.cc 在用）**名字与签名一个都不能变**：
- *     app_music_register_apps / app_music_play_online / app_music_online_detach
- *     app_music_open_player  / app_music_on_media_ctrl
- *
- * 本文件是唯一同时看见"业务层（music_player/music_online/music_local_source）"与
- * "视图层（music_view_*）"的翻译单元，但它自己只做注册、转发与定时器创建，不含逻辑。
- */
+/* 音乐应用入口，协调页面、播放控制和定时刷新。 */
 #include "app_music.h"
 
 #include <stdio.h>
@@ -17,9 +6,9 @@
 #include "esp_log.h"
 
 /*
- * ⚠ 必须包含自己的内部头：`music_view_player_ensure_timers()` 在 music_app.h 里是
- * **`extern "C"`** 声明（music_view_player.cc 也用 C 名去调它），而 C++ 里函数的
- * 链接名取决于**是否有声明可见**：不 include 这个头，本文件里的定义就会拿到
+ * 必须包含自己的内部头：`music_view_player_ensure_timers()` 在 music_app.h 里是
+ * `extern "C"` 声明（music_view_player.cc 也用 C 名去调它），而 C++ 里函数的
+ * 链接名取决于是否有声明可见：不 include 这个头，本文件里的定义就会拿到
  * C++ 修饰名（`_Z31music_view_player_ensure_timersv`），于是链接期报
  * "undefined reference to `music_view_player_ensure_timers`"。
  * 以后在这个文件里新增"给别的 .cc 用的函数"时，同样要保证声明可见。
@@ -44,13 +33,13 @@
 /* 本文件只做注册/转发/建定时器，不打日志 —— 原来这里有个未使用的 TAG，
  * 编译出 -Wunused-variable；真要加日志时再补回来（TAG 用 "app_music"）。 */
 
-static lv_timer_t *s_tick;          /* 500 ms 常驻心跳（**任何地方都不删**） */
-static lv_timer_t *s_media_timer;   /* 100 ms 蓝牙媒体键（**任何地方都不删**） */
+static lv_timer_t *s_tick;          /* 500 ms 常驻心跳（任何地方都不删） */
+static lv_timer_t *s_media_timer;   /* 100 ms 蓝牙媒体键（任何地方都不删） */
 
 static void on_music_enter(void) {}
 static void on_music_exit(void) {}
 
-/* ------------------------------------------------------------------ 定时器回调 */
+/* 定时器回调 */
 
 static void tick_cb(lv_timer_t *t)
 {
@@ -66,7 +55,7 @@ static void media_cmd_tick(lv_timer_t *t)
 
 /*
  * 确保两个常驻定时器存在（播放器页与 app_music_register_apps 双保险：谁先跑谁建）。
- * 页面销毁时**绝不要**删它们 —— 见 app_music_register_apps 里的长注释。
+ * 页面销毁时绝不要删它们 —— 见 app_music_register_apps 里的长注释。
  */
 void music_view_player_ensure_timers(void)
 {
@@ -79,7 +68,7 @@ void music_view_player_ensure_timers(void)
     }
 }
 
-/* ------------------------------------------------------------------ 对外 API */
+/* 对外 API */
 
 void app_music_on_media_ctrl(int cmd)
 {
@@ -93,7 +82,7 @@ void app_music_online_detach(const online_song_t *songs)
 
 /*
  * 在线音乐 app 的入口：把一份在线歌单交给播放器并从第 idx 首开始播。
- * **必须在 LVGL 任务上下文调用**（会更新播放器页控件）。
+ * 必须在 LVGL 任务上下文调用（会更新播放器页控件）。
  */
 void app_music_play_online(const online_song_t *songs, size_t count, size_t idx)
 {
@@ -126,18 +115,7 @@ void app_music_register_apps(void)
     /* 订阅播放事件：播完自动下一首，解码失败则报错并跳过 */
     audio_service_set_event_cb(music_player_on_audio_evt, NULL);
 
-    /*
-     * ★★ 播放状态的"心跳"定时器必须**开机就建、且不随页面销毁**（2026-10 用户报：
-     *    "后台播放时歌放完了没有按循环逻辑续播，要进播放页才继续"）。
-     *
-     * 根因：tick 原先由 page_player() 创建、并在页面 LV_EVENT_DELETE 里删除 ——
-     * 于是**不在播放器页时根本没有人消费 advance_req**（AUDIO_EVT_FINISHED 只是
-     * 在播放器任务里置了这个标志）。歌放完 → 标志挂着 → 一直等到用户进播放页才被处理，
-     * 表现就是"停住了"。错误处理、卡死看门狗、断点续播、进度记忆落盘同理，全都停摆。
-     *
-     * tick 里所有碰 UI 的地方本来就有空指针保护（控件表在退页时被整体清零），
-     * 所以它可以脱离页面一直跑 —— 页面只是"显示"，状态机跑在页面之外。
-     */
+    /* 启动时创建常驻定时器，离开播放器后仍需处理自动续播。 */
     music_view_player_ensure_timers();
 
     /*

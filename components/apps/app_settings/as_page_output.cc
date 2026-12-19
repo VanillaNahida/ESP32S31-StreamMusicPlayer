@@ -1,22 +1,4 @@
-/*
- * as_page_output.cc —— 声音与输出二级页（输出方式选择 + 音量滑块）
- *
- * 原 app_settings.cc 1262–1379 行**整段搬迁**（函数名 / static 名 / 注释都不动，
- * 只把通用部件的调用换成 as_* 前缀）。
- *
- * 行为要点（拆分时不许改）：
- *   - 点"蓝牙音频设备"时若 `!bt_service_is_connected()`，`audio_service_set_output()`
- *     返回 ESP_ERR_INVALID_STATE → Toast「请先在「蓝牙」里连接设备后再切输出」；
- *   - 音量滑块在 VALUE_CHANGED 里**直接**下发（拖动中就生效），只顺带更新百分比 label。
- *
- * 2026-10-21 两处补丁（用户反馈）：
- *   ① **USB 声卡也出现在这里**（之前只加在播放器页的输出弹窗里，设置页里没有）；
- *      仍然遵循"插着才出现"——`usb_audio_is_ready()` 为假就不建那一行。
- *   ② **音量滑块要跟着硬件 VOL± 实时走**：以前只在建页时读一次，
- *      按键改音量后面板（ui_volume_panel）会动、这个滑块不动，看起来像卡死。
- *      现在挂一个 500 ms 的 lv_timer：音量变了就同步滑块/百分比，
- *      输出通道或 USB 插拔状态变了就重建列表；页面 DELETE 时把定时器删掉。
- */
+/* 输出设备和音量设置。 */
 #include <stdint.h>
 #include <stdio.h>
 
@@ -30,7 +12,7 @@
 #include "as_page_shell.h"
 #include "as_widgets.h"
 
-/* ================================================================== 声音与输出 */
+/* 声音与输出 */
 
 static lv_obj_t  *s_out_list;
 static lv_obj_t  *s_out_pct;
@@ -99,7 +81,7 @@ static void out_rebuild(void)
                            : "未连接蓝牙设备"));
 
     /*
-     * USB 声卡：**只有插着（且流已起来）才列出**（与播放器页弹窗同一套规则）。
+     * USB 声卡：只有插着（且流已起来）才列出（与播放器页弹窗同一套规则）。
      * 位深是自动判断的（有 24bit alt 就用 24），这里如实显示。
      */
     if (usb_audio_is_ready()) {
@@ -123,7 +105,7 @@ static void out_rebuild(void)
 
 /*
  * 500 ms 巡检（LVGL 任务里跑）：
- *   ① 音量被**硬件 VOL±** 或音量面板改过 → 同步滑块与百分比（拖动中不动，让手指说了算）；
+ *   ① 音量被硬件 VOL± 或音量面板改过 → 同步滑块与百分比（拖动中不动，让手指说了算）；
  *   ② 输出通道被别处改了（播放器页 / USB 拔插自动切回）或 USB 插拔 → 重建列表。
  */
 static void out_tick_cb(lv_timer_t *t)

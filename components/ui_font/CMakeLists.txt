@@ -1,15 +1,4 @@
-# UI 位图字体（预渲染），运行时从 fonts 分区 mmap 加载。
-#
-# 五个 .c 是 lv_font_conv 的生成物，**不要手改**；重新生成：
-#   tools/font/venv/Scripts/python.exe tools/font/gen_subset.py   （先切字符集）
-#   python tools/font/gen_lvgl_font.py                            （再出字体 .c）
-#
-# ⚠ 从 2026-11 起这些 .c **不再参与编译**：它们是 pack_fonts.py 的输入，
-#   字形数据最终进 fonts 分区（partitions.csv），app 里只留加载器。
-#   只编 ui_font.c（mmap 加载 + fallback 链）。
-#
-# 字体镜像 fonts.bin 由下面的自定义命令生成到 build/，并随 idf.py flash
-# 自动写到 fonts 分区（esptool_py_flash_to_partition）。
+# 只编译加载器。字形源文件用于生成 fonts 分区镜像，禁止加入 SRCS。
 idf_component_register(
     SRCS
         "ui_font.c"
@@ -21,13 +10,7 @@ idf_component_register(
         esp_rom
 )
 
-# ---------------------------------------------------------------------------
-# fonts 分区镜像
-#
-# 输入是 lv_font_conv 生成的五个 .c（保留在仓库里，便于从 C 源重新打包）；
-# 输出 build/fonts.bin，格式见 tools/font/pack_fonts.py 顶部。
-# 改了字体 .c / 打包脚本 / sdkconfig（LARGE 布局）都会自动重打。
-# ---------------------------------------------------------------------------
+# 字形变化时重新打包 fonts.bin，随分区表一同烧录。
 set(UI_FONT_C_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/ui_font_sc16.c"
     "${CMAKE_CURRENT_LIST_DIR}/ui_font_sc22.c"

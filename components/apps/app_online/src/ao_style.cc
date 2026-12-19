@@ -1,14 +1,4 @@
-/*
- * ao_style.cc —— 在线音乐的设计系统实现（见 ao_style.h 的出处说明）
- *
- * 两条实现纪律：
- *   1) **渐变描述符必须有静态/堆存储期**：LVGL 的样式里存的是指针，绘制时才 memcpy
- *      进 draw_dsc。写成函数里的栈局部量 = 出函数就是野指针（画出花屏/崩）。
- *      颜色固定的用文件级 static；参数随调用变的（光晕的透明度）挂堆上，
- *      由对象的 DELETE 事件回收 —— 页面一销毁就跟着释放，不累积。
- *   2) 行/卡片的子对象一律**绝对定位**（去掉 flex），因为设计稿给的是像素坐标；
- *      行本身在高 56 px 的坑里自己排，外层列表仍是 flex 列。
- */
+/* 在线音乐的设计系统实现（见 ao_style.h 的出处说明） */
 #include "ao_style.h"
 
 #include <stdio.h>
@@ -23,7 +13,7 @@
 #define D_X(n) UI_PX_W(n)
 #define D_Y(n) UI_PX_H(n)
 
-/* ================================================================ 渐变 */
+/* 渐变 */
 
 /* 封面占位卡：斜向两段（#2FA4E7 → #174E78）。页面底色不再用渐变，见 AO_C_BG。 */
 static lv_grad_dsc_t s_cover_grad;
@@ -46,7 +36,7 @@ static void grads_init_once(void)
     s_cover_grad = g2;
 }
 
-/* ================================================================ 背景 */
+/* 背景 */
 
 void ao_style_screen_bg(lv_obj_t *scr)
 {
@@ -108,7 +98,7 @@ lv_obj_t *ao_style_glow(lv_obj_t *parent, int cx_pct, int cy_pct, lv_opa_t opa)
     return o;
 }
 
-/* ================================================================ 文本 */
+/* 文本 */
 
 lv_obj_t *ao_style_caption(lv_obj_t *parent, const char *text)
 {
@@ -158,7 +148,7 @@ const char *ao_style_loading_text(void)
     return k_load_texts[s_idx];
 }
 
-/* ================================================================ 卡片 */
+/* 卡片 */
 
 lv_obj_t *ao_style_card(lv_obj_t *parent, int x, int y, int w, int h, int radius)
 {
@@ -185,7 +175,7 @@ void ao_style_cover_card(lv_obj_t *box, int radius)
     lv_obj_set_style_bg_grad(box, &s_cover_grad, LV_PART_MAIN);
 }
 
-/* ================================================================ 列表行 */
+/* 列表行 */
 
 lv_obj_t *ao_style_text_row(lv_obj_t *parent, const char *text)
 {
@@ -245,14 +235,7 @@ lv_obj_t *ao_style_playlist_row(lv_obj_t *parent, const char *title, const char 
         lv_obj_remove_flag(ln, LV_OBJ_FLAG_SCROLLABLE);
     }
 
-    /*
-     * 歌单名 / 副标题：**在 56 px 的行里垂直居中**。
-     *
-     * 需求（2026-11 用户）："在线播放的我的歌单主界面，文字没有和列表卡片居中显示"。
-     * 原来的坐标是 y=8 的"顶对齐"：16 px 字的身高在 8..28，而行（以及首行那块 52 px
-     * 的高亮卡）的中心在 28 —— 文字整整高了 12 px，卡片看着"上沿贴着字、下面空一截"。
-     * 现在用 LEFT_MID / RIGHT_MID，字号或行高一变也仍然是居中的。
-     */
+    /* 歌单名和副标题在行内垂直居中。 */
     lv_obj_t *t = lv_label_create(row);
     lv_obj_set_style_text_font(t, UI_FONT_TEXT, LV_PART_MAIN);
     lv_obj_set_style_text_color(t, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
@@ -296,24 +279,14 @@ lv_obj_t *ao_style_song_row(lv_obj_t *parent, int no, const char *title, const c
     lv_label_set_text(idx, buf);
     lv_obj_align(idx, LV_ALIGN_LEFT_MID, 0, 0);
 
-    /*
-     * 歌名：**超宽时自己跑马灯**（LV_LABEL_LONG_SCROLL_CIRCULAR），行高恒定 48 px。
-     *
-     * 需求（2026-11 用户）："歌单列表里如果有歌名比较长的歌曲，当用户未手动划列表的时候，
-     * 就自动滚动显示长歌曲名的列表项，确保每个项是等高的；手指滑动滚动列表的时候
-     * 停止歌曲文字滚动动画"。
-     *   - 滚动的是标签**内部**的文本偏移，标签本身尺寸不变 ⇒ 行高不变（等高）；
-     *   - 文本没超宽时 LVGL 自己不会起动画（见 lv_label.c 的 hor_anim 判断）；
-     *   - "手指滑列表时停止"由清单上的 LV_EVENT_SCROLL 回调负责，
-     *     见本文件末尾的 ao_style_marquee_*（标签靠 LV_OBJ_FLAG_USER_1 认出来）。
-     */
+    /* 仅超出可用宽度的歌名启用滚动。 */
     lv_obj_t *t = lv_label_create(row);
     lv_obj_set_style_text_font(t, UI_FONT_TEXT, LV_PART_MAIN);
     lv_obj_set_style_text_color(t, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
     lv_obj_set_style_text_opa(t, first ? LV_OPA_COVER : LV_OPA_90, LV_PART_MAIN);
     lv_obj_align(t, LV_ALIGN_LEFT_MID, D_X(34), 0);
     /* 右侧留给歌手那一列：歌手占 row_w-132 .. row_w-12，歌名到 row_w-140 为止。
-     * 用 pad_right 之后**文本区宽度是固定的**（跑马灯需要固定视口）。 */
+     * 用 pad_right 之后文本区宽度是固定的（跑马灯需要固定视口）。 */
     lv_obj_set_width(t, LV_PCT(100));
     lv_obj_set_style_pad_right(t, D_X(174), LV_PART_MAIN);
     lv_label_set_long_mode(t, LV_LABEL_LONG_SCROLL_CIRCULAR);
@@ -375,19 +348,7 @@ lv_obj_t *ao_style_pill(lv_obj_t *parent, int w, int h, int radius, const char *
     return p;
 }
 
-/* ================================================================ 长歌名跑马灯
- *
- * 需求（2026-11 用户）：歌单列表里长歌名要自动滚动显示，但**手指划列表时停下来**。
- *
- * 机制（不新造动画，全部复用 LVGL 的 label 滚动）：
- *   - ao_style_song_row() 把歌名标签标成 LV_OBJ_FLAG_USER_1，长模式 = SCROLL_CIRCULAR；
- *   - 清单上挂 LV_EVENT_SCROLL：一滚就把这些标签切回 **DOT**（mode 一换，
- *     lv_label_set_long_mode 内部会 lv_anim_delete 掉滚动动画），然后起一个单次 timer；
- *   - 手指停 AO_MARQUEE_IDLE_MS 后 timer 再把它们切回 SCROLL_CIRCULAR，滚动从下一帧
- *     自动重启（lv_label.c 的 draw 阶段发现文本超宽就重新起动画）。
- *
- * ⚠ 清单销毁前必须 ao_style_marquee_detach()，否则 timer / 回调会碰已释放的清单。
- */
+/* 列表滚动时暂停长歌名跑马灯。 */
 #define AO_MARQUEE_IDLE_MS    2400   /* 手指停下多久之后恢复滚动 */
 #define AO_MARQUEE_MAX_LISTS  4      /* 同时挂着的清单数（两个页各一个，留余量） */
 
@@ -449,7 +410,7 @@ static void marquee_scroll_cb(lv_event_t *e)
         return;
     }
     /*
-     * 每帧都无条件"停车"：marquee_apply() 内部只改**模式不同**的标签，幂等且便宜；
+     * 每帧都无条件"停车"：marquee_apply() 内部只改模式不同的标签，幂等且便宜；
      * 而靠 s_marquee_running 短路会有漏（例如列表刚重建、新标签又是 SCROLL_CIRCULAR，
      * 但标志还是 false —— 那一轮滑动就停不下来）。
      */
@@ -489,9 +450,9 @@ void ao_style_marquee_attach(lv_obj_t *list)
 }
 
 /*
- * 页面销毁时调用（见头文件）：只清登记表 + 删 timer，**一个控件都不碰**。
+ * 页面销毁时调用（见头文件）：只清登记表 + 删 timer，一个控件都不碰。
  *
- * ⚠ 别在这里加 lv_obj_remove_event_cb()：screen 的 LV_EVENT_DELETE 发生在子对象销毁
+ * 别在这里加 lv_obj_remove_event_cb()：screen 的 LV_EVENT_DELETE 发生在子对象销毁
  *   之后，那时清单指针已经失效（lv_obj_remove_event_cb 会踩已释放内存）。
  *   清单自己销毁时，挂在它身上的事件回调是跟着对象一起没的，不需要手动摘。
  */

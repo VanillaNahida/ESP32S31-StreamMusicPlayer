@@ -1,26 +1,4 @@
-/*
- * console_cmds.cc —— 串口终端命令：打印歌曲文件信息（给 AI 分析与性能优化用）
- *
- * 为什么加这个：排查"某个文件卡顿 / 速度不对 / 拖不动"时，
- * 光看播放日志看不出**文件本身**长什么样（采样率、位深、容器、标签有多大、
- * 音频数据从第几个字节开始……），而 AI（或人）拿到这些数才能判断该往哪优化。
- * 所以这里把 `media_meta` 的探测能力、标签读取与播放服务状态直接暴露成命令。
- *
- * 命令（全部输出 `key: value` 行，便于机器解析；一行一个字段）：
- *
- *   songinfo <绝对路径>    单个文件：容器/参数/标签/大小/音频数据偏移 + 性能提示
- *   songscan <目录>        递归扫描，一行一个文件（TSV），适合整库统计
- *   playstat               当前播放状态快照（码率/位置/输出路由/流进度）
- *   fps                    当前 UI 实测 FPS 与刷新周期（50fps 上限 / 20ms）
- *
- * 注意：
- *   - 命令跑在 **REPL 任务**里（不是 LVGL 任务），所以**不能**碰任何 UI 对象；
- *     这里只调用 media_meta / audio_service / storage_service 的只读接口。
- *   - `songinfo`/`songscan` 会读 SD（同步），扫描大目录时命令会阻塞一会儿 ——
- *     这是有意的：诊断命令要的是"一口气把结果打完"。
- *   - REPL 走 `esp_console_new_repl_stdio()`（IDF 6.1），与日志共用 console UART
- *     （115200，见 AGENTS §3.1），日志和提示符会交错，属于正常现象。
- */
+/* 串口诊断命令，使用方法见 docs/serial-commands.md。 */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,7 +9,7 @@
 #include "esp_console.h"
 #include "esp_log.h"
 
-#include "console_cmds.h"     /* ★ 必须包含自己：main.cc 按 C 链接调用（extern "C"），
+#include "console_cmds.h"     /* 必须包含自己：main.cc 按 C 链接调用（extern "C"），
                                *   定义处若不带这个声明就会是 C++ 修饰名 → 链接期
                                *   undefined reference（本工程踩过一次同类坑） */
 #include "audio_service.h"
@@ -40,7 +18,7 @@
 
 static const char *TAG = "console";
 
-/* ---------------------------------------------------------------- 工具 */
+/* 工具 */
 
 /* 扩展名（小写，不带点）；没有则返回空串 */
 static void path_ext_lower(const char *path, char *out, size_t cap)
@@ -96,7 +74,7 @@ static void print_tags(const char *path)
     }
 }
 
-/* ---------------------------------------------------------------- songinfo */
+/* songinfo */
 
 static int cmd_songinfo(int argc, char **argv)
 {
@@ -175,7 +153,7 @@ static int cmd_songinfo(int argc, char **argv)
     return 0;
 }
 
-/* ---------------------------------------------------------------- songscan */
+/* songscan */
 
 static int scan_walk(const char *dir, int depth, int *count)
 {
@@ -192,7 +170,7 @@ static int scan_walk(const char *dir, int depth, int *count)
         if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) {
             continue;
         }
-        /* ⚠ 每层递归都要一个路径缓冲：递归上限 6 层，缓冲取 512 字节
+        /* 每层递归都要一个路径缓冲：递归上限 6 层，缓冲取 512 字节
          *   （本地路径上限 512，见 storage_service）→ 最深 3 KB，配上 REPL 的
          *   8 KB 栈与探测函数的用量是安全的。别随手把这行放大。 */
         char full[512];
@@ -238,7 +216,7 @@ static int cmd_songscan(int argc, char **argv)
     return 0;
 }
 
-/* ---------------------------------------------------------------- playstat */
+/* playstat */
 
 static int cmd_playstat(int argc, char **argv)
 {
@@ -307,7 +285,7 @@ static int cmd_fps(int argc, char **argv)
     return 0;
 }
 
-/* ---------------------------------------------------------------- 注册与启动 */
+/* 注册与启动 */
 
 esp_err_t console_cmds_init(void)
 {

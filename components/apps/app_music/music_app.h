@@ -11,7 +11,7 @@ extern "C" {
 
 /*
  * 确保两个常驻定时器存在（播放器页与 app_music_register_apps 双保险：谁先跑谁建）。
- * 实现与创建权在 music_app.cc；页面销毁时**绝不要**删它们
+ * 实现与创建权在 music_app.cc；页面销毁时绝不要删它们
  * （删掉就等于"离开播放器页就不再续播/不再响应耳机按键"）。
  */
 void music_view_player_ensure_timers(void);

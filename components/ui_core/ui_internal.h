@@ -1,6 +1,4 @@
-/*
- * ui_internal.h —— ui_core 组件内部接口
- */
+/* ui_internal.h —— ui_core 组件内部接口 */
 #pragma once
 
 #include "lvgl.h"

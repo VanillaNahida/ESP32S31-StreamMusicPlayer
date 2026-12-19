@@ -1,14 +1,4 @@
-/*
- * music_view_lyric.h —— 歌词引擎（视图层内部）
- *
- * 从 app_music.cc 的 1182–1258、2446–2488、2549–2589 整段搬出来。
- * 这里持有**歌词数据**（lrc_t）与"当前高亮行"这个状态量，是唯一的 owner：
- *   - 业务层不直接碰歌词数据；它经 music_view_player.h 的歌词接口调用本模块
- *     （加载 / 解析在线文本 / 重建 / 定位后重贴）；
- *    - 歌词标签控件（歌词列）由播放器页建好后交给本模块（music_view_lyric_bind）。
- *
- * ⚠ 高亮不变式见 lyric_apply_cur 的注释：换行时必须**先读旧值**再赋值。
- */
+/* 歌词引擎（视图层内部） */
 #pragma once
 
 #include <stdbool.h>
@@ -44,7 +34,7 @@ void      music_view_lyric_spin_show(void);
 /* 主题色变化（music_view_player_accent_apply）：缓冲转圈的弧色跟着封面主题走 */
 void      music_view_lyric_set_accent(uint32_t rgb);
 
-/* 页面销毁时调：清掉歌词控件引用与高亮行（歌词**数据**留着，重进页面直接用） */
+/* 页面销毁时调：清掉歌词控件引用与高亮行（歌词数据留着，重进页面直接用） */
 void music_view_lyric_on_page_delete(void);
 
 #ifdef __cplusplus

@@ -1,14 +1,4 @@
-/*
- * as_page_main.cc —— 设置一级页（主页）
- *
- * 原 app_settings.cc：
- *   - 一级：设置列表 一段（260–276）
- *   - settings_tick（552–634）
- *   - on_setting_row（636–672）
- *   - page_settings（674–712）→ page_settings（对外名字不变，注册表要用）
- *
- * 主页只拥有自己的 s_sum[] 与 s_sum_timer；无线开关实例归 as_radio.cc。
- */
+/* 设置一级页（主页） */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -30,7 +20,7 @@
 #include "as_radio.h"
 #include "as_widgets.h"
 
-/* ================================================================== 一级：设置列表 */
+/* 一级：设置列表 */
 
 static const char *TAG = "app_settings";
 
@@ -62,7 +52,7 @@ static void settings_tick(lv_timer_t *t)
 
     if (!wifi_service_is_enabled()) {
         /*
-         * ★ 这里必须是完整的 if/else：以前写成 "if (...) {...} else switch (...)"
+         * 这里必须是完整的 if/else：以前写成 "if (...) {...} else switch (...)"
          *   之后仍然无条件执行下面的 as_label_set_if_changed(buf)，而关掉开关时
          *   buf 一次都没被赋值 —— 设置主页那行就显示成栈上的乱码。
          *   现在关掉开关直接显示"未开启"，也不再碰 buf。
@@ -118,7 +108,7 @@ static void settings_tick(lv_timer_t *t)
     }
     /*
      * 存储行摘要：把"已用百分比 + 可用容量"直接摆在设置主页上（用户点进去之前就能看到）。
-     * ⚠ esp_vfs_fat_info() 每次都走一遍 FATFS（f_getfree），不能每 500 ms 调一次 ——
+     * esp_vfs_fat_info() 每次都走一遍 FATFS（f_getfree），不能每 500 ms 调一次 ——
      *   这里自己节流到 5 s（容量变化本来就慢，看不出来）。
      */
     {
@@ -197,7 +187,7 @@ lv_obj_t *page_settings(void)
     lv_obj_t *body = as_page_shell(scr, "设置", NULL, NULL);
 
     /*
-     * 无线总开关 + 进入子页：**合成一行**（需求）。
+     * 无线总开关 + 进入子页：合成一行（需求）。
      * 关掉会真正释放驱动/协议栈资源，状态记在 NVS，开机恢复。
      */
     as_radio_switch_row(body, LV_SYMBOL_WIFI, 0x3E9E86, "Wi-Fi", AS_RADIO_WIFI,

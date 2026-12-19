@@ -1,9 +1,4 @@
-/*
- * music_info.h —— "歌曲信息"弹窗（播放器页控制排最左边那个 ⓘ 按钮）
- *
- * 弹窗挂在 `lv_layer_top()` 上（ui_ba 的对话框），**不随播放器页销毁** ——
- * 所以离开页面时必须显式 `music_info_close()`（在 music_view_player_on_delete 里调）。
- */
+/* "歌曲信息"弹窗（播放器页控制排最左边那个 ⓘ 按钮） */
 #pragma once
 
 #include <stdbool.h>

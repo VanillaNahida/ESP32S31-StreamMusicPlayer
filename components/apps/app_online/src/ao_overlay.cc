@@ -1,25 +1,4 @@
-/*
- * ao_overlay.cc —— **所有浮层 + 两个键盘 + 账号状态行**（原来分在 ao_qr_login / ao_modal）
- *
- * 需求：
- *   - 用网易云音乐 App 扫码，拿到账号歌单与每日推荐（二维码浮层 + 账号状态行）；
- *   - 添加/重命名歌单、拼音搜索（浮层 + lvgl_pinyin_ime 键盘 + LVGL 自带键盘）。
- *
- * ★★ 六条不能动的纪律：
- *   1) **浮层一律从点击回调里打开**（不是在按压期间建）：按压期间建的遮罩会被同一轮
- *      re-hit-test 命中，松手那一下无条件发的 CLICKED 会把刚弹出的浮层自己关掉
- *      —— AGENTS §14.6 记的坑，别在新弹层上重犯。
- *   2) `s_qr_px`（媒体像素）与 `s_qr_dsc`（图片描述符）**只在 ao_qr_close() 释放**。
- *   3) 拼音键盘/自带键盘挂在 **lv_layer_top()** 上、**不归任何浮层所有**：只建一次、
- *      全局复用。销毁页面时只 ao_ime_hide()，绝不 delete。
- *   4) 建拼音键盘前必须先把容器塞进一个**绝对像素宽度**并 `lv_obj_update_layout()`：
- *      组件的按键尺寸是 create() 时按父对象宽度算一次的，容器还没跑 layout 时宽度是 0
- *      → 组件退化成"按 320 px 算"，键位只有 ~23 px（"键盘太小、不好按"）。
- *   5) 每次显示键盘都要 `lv_obj_move_foreground()` —— 每次开浮层都会新建一个 scrim
- *      （也是 layer_top 的子对象、排在后面），不提到最前就会被遮罩压住（看得到点不动）。
- *   6) 二维码状态机（800/801/802/803 怎么走、登录成功后复位什么）在 ao_result.cc，
- *      本文件只负责"画"。
- */
+/* 在线音乐浮层和输入法。销毁输入框前须解绑键盘。 */
 #include "ao_overlay.h"
 
 #include <stdio.h>
@@ -80,9 +59,9 @@ static void qr_show_png(uint8_t *png, size_t len)
     int w = 0;
     int h = 0;
     /*
-     * 解不出来时把 PNG 的 IHDR 打一行：两家二维码的**格式完全不一样** ——
+     * 解不出来时把 PNG 的 IHDR 打一行：两家二维码的格式完全不一样 ——
      *   网易云 = 8 bit 灰度/调色板、尺寸也大；
-     *   QQ     = **111x111、1 bit 灰度**（实测，见 docs/qq-music.md §4.3）。
+     *   QQ     = 111x111、1 bit 灰度（实测，见 docs/qq-music.md §4.3）。
      * 有了位深/颜色类型/尺寸，才能一眼判断是"解码器不支持这种形态"还是"字节根本不对"。
      */
     const esp_err_t err = media_meta_image_mem_rgb565(png, len, QR_IMG_MAX_DIM, &px, &w, &h);
@@ -282,32 +261,7 @@ void ao_acct_row_build(lv_obj_t *col)
     lv_obj_align(btn, LV_ALIGN_RIGHT_MID, 0, 0);
 }
 
-/* ================================================== 收藏到歌单浮层（QQ）
- *
- * 交互（2026-11 用户要求改版）：**选一个歌单 + 三个按钮**，不再是"点一下歌单就收藏"。
- *
- *   ┌ 收藏「歌名」 ────────────────── ✕ ┐
- *   │ ◉ 我喜欢的音乐            719 首  │
- *   │ ○ 我创建的                5 首    │
- *   │ …（可上下滑动）                  │
- *   │ [取消]  [收藏]  [删除]            │
- *   └──────────────────────────────────┘
- *
- * ★ 为什么改：旧版把"收藏"直接挂在行点击上，**上下滑动时手指在行上抬起来就误收藏**。
- *   现在行点击只改选中项（无副作用），真正的写操作必须再按「收藏」。
- *
- * ★ 滑动误触还有第二道保险：行点击不是用 ui_ba_opt_row（那套按下缩小/复原后派发，
- *   对滚动手势不友好），而是普通的 LV_EVENT_CLICKED + **按下点到松手点的位移检查**
- *   —— LVGL 在真的滚动时本来就不发 CLICKED，但"想滚却没滚够 10 px"那次仍会当成点击，
- *   位移一超过 14 px 我们就忽略它。
- *
- * ★ 「删除」是"从**当前**歌单删掉这首歌"，只对能确定 dirid 的列表可用
- *   （我的歌单里的自建歌单 / 我喜欢的音乐）；搜索结果、按 ID 添加的歌单没有 dirid，
- *   点了会给一句"当前列表不是你的歌单，无法删除"。
- *
- * ★ 「已经收藏过了」由**服务端**判定（add_songs 先查目标歌单，命中就不写，
- *   返回 data.already）。本地还能省一次往返：目标就是当前歌单时，这首歌显然在里面。
- */
+/* QQ 收藏操作作用于当前选中的歌单。 */
 
 /* 对话框里最多列几个歌单：再多就不是"选一下"而是"翻半天"了 */
 #define COLLECT_MAX_ROWS  16
@@ -370,7 +324,7 @@ static void collect_row_pressed(lv_event_t *e)
     }
 }
 
-/* 行点击 = **只选中**（不写任何东西）；滑动超过阈值直接忽略 */
+/* 行点击 = 只选中（不写任何东西）；滑动超过阈值直接忽略 */
 static void collect_row_clicked(lv_event_t *e)
 {
     const int i = (int)(intptr_t)lv_event_get_user_data(e);
@@ -561,7 +515,7 @@ void ao_collect_open(int song_idx, const char *cur_dirid)
     ui_ba_btn_styled(s_col_dlg.btn_row, "删除", 2, collect_del_clicked, NULL);
 }
 
-/* ================================================================ 浮层与键盘 */
+/* 浮层与键盘 */
 
 /*
  * 拼音键盘的目标高度（fit height，见 lvgl_pinyin_ime 的 lv_pinyin_ime_set_fit_height）。
@@ -582,27 +536,7 @@ static void modal_submit(lv_event_t *e);
 
 void ao_modal_close(void)
 {
-    /*
-     * ★★ 2026-10 真机崩溃根因修复：**必须在浮层真的被删掉之前把键盘解绑**。
-     *
-     * LVGL 的 `lv_keyboard_set_textarea()` 只存指针（`keyboard->ta = ta`），
-     * **不**注册 textarea 的 DELETE 处理，而且在**下一次**设置时会先去动旧对象：
-     *
-     *     void lv_keyboard_set_textarea(obj, ta) {
-     *         if (keyboard->ta) lv_obj_remove_state(keyboard->ta, LV_STATE_FOCUSED);  // ← 写旧 textarea
-     *         keyboard->ta = ta;
-     *     }
-     *
-     * 而 `s_kb` 是**全局复用**的：浮层关了只把键盘藏起来、指针没清 →
-     * 下次开浮层时那一次 `set_textarea()` 就是**往已释放的对象写状态位**，
-     * 踩坏 LVGL 的对象树。真机现象：**连续开/关"添加歌单"浮层**后，
-     * 渲染阶段 `Load address misaligned` in `lv_color_over32`（故障地址 0x9）。
-     *
-     * 这里趁 textarea 还活着先解绑（`set_textarea(kb, NULL)` 只会去 remove 旧对象的
-     * FOCUSED 状态，此刻它是合法的）。**顺序不能颠倒**：先解绑，再藏键盘。
-     * 拼音键盘同样处理 —— `lv_pinyin_ime_attach(ime, NULL)` 是允许的，
-     * 它内部只把 `ctx->ta` 置空（组件自己也不会在 textarea 删除时清理）。
-     */
+    /* 删除浮层前先解绑键盘和拼音输入法，再隐藏键盘，避免访问已释放的输入框。 */
     if (s_kb) {
         lv_keyboard_set_textarea(s_kb, NULL);
         lv_obj_add_flag(s_kb, LV_OBJ_FLAG_HIDDEN);
@@ -658,10 +592,10 @@ static void modal_submit(lv_event_t *e)
  * 浮层销毁（异步删除或页面切走时都会来）：
  * 键盘挂在 lv_layer_top 上，不归浮层所有，所以这里只需要把指针清掉。
  *
- * ★ 这里同样要解绑（第二道保险）：`ao_modal_close()` 已经解过一次，正常路径走到这里
- *   键盘指针已经是 NULL，`set_textarea(NULL)` 是空操作。留着是因为**万一**有别的路径
+ * 这里同样要解绑（第二道保险）：`ao_modal_close()` 已经解过一次，正常路径走到这里
+ *   键盘指针已经是 NULL，`set_textarea(NULL)` 是空操作。留着是因为万一有别的路径
  *   直接删了浮层（没走 close），下一次开浮层就会踩已释放的 textarea。
- *   ⚠ 之所以在这里做是安全的：LVGL 的 `lv_obj_delete()` 是"**先给对象自己发
+ *   之所以在这里做是安全的：LVGL 的 `lv_obj_delete()` 是"**先给对象自己发
  *     LV_EVENT_DELETE、之后才删子对象**"（`lv_obj_tree.c` 的 `obj_delete_core()`），
  *     所以此刻 textarea 还活着，remove_state 不会踩空。
  */
@@ -708,13 +642,13 @@ void ao_ime_hide(void)
 
 bool ao_ime_open(void)
 {
-    /* 注意看的是**键盘对象**的隐藏位，不是容器：容器是 SIZE_CONTENT，
+    /* 注意看的是键盘对象的隐藏位，不是容器：容器是 SIZE_CONTENT，
      * 键盘一隐藏它就塌成 0 高，但"开没开"要看键盘自己。 */
     return s_ime && !lv_obj_has_flag(s_ime, LV_OBJ_FLAG_HIDDEN);
 }
 
 /*
- * 键盘的按键尺寸是 lv_pinyin_ime_create() 里按**父对象宽度**算一次的
+ * 键盘的按键尺寸是 lv_pinyin_ime_create() 里按父对象宽度算一次的
  * （IME_UI_UNIT_PX = 可用宽度 / 12）。刚建出来的容器还没跑过 layout，
  * lv_obj_get_width() 是 0，组件会退化成"按 320 px 算" → 键盘特别小。
  * 所以这里先把容器塞进一个显式宽度、并强制跑一次 layout，再建键盘。
@@ -729,7 +663,7 @@ static void modal_build_keyboards(lv_obj_t *ta, bool search)
             s_ime_box = lv_obj_create(lv_layer_top());
             lv_obj_remove_style_all(s_ime_box);
             /*
-             * ★ 宽度必须给**绝对像素**：组件的按键尺寸是 create() 时按父对象宽度
+             * 宽度必须给绝对像素：组件的按键尺寸是 create() 时按父对象宽度
              * 算一次的（IME_UI_UNIT_PX = 可用宽度 / 12）。给百分比 + 刚建出来的
              * 对象还没跑 layout，lv_obj_get_width() 会返回 0 → 组件退化成"按 320
              * 算"，键位只有 ~23 px，就是"键盘太小、不好按"的原因。
@@ -741,9 +675,9 @@ static void modal_build_keyboards(lv_obj_t *ta, bool search)
             lv_obj_align(s_ime_box, LV_ALIGN_BOTTOM_MID, 0, -UI_PX_H(2));
             lv_obj_remove_flag(s_ime_box, LV_OBJ_FLAG_SCROLLABLE);
             lv_obj_remove_flag(s_ime_box, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_update_layout(s_ime_box);      /* ★ 让宽度立刻生效（见上面注释） */
+            lv_obj_update_layout(s_ime_box);      /* 让宽度立刻生效（见上面注释） */
             /*
-             * ★ 目标高度必须在 create() 之前设：组件按"fit 高度 ÷ 可见行数"反推出
+             * 目标高度必须在 create() 之前设：组件按"fit 高度 ÷ 可见行数"反推出
              * 行高，键盘正好占半屏（IME_FIT_HEIGHT = UI_H/2）。行高随父容器宽度
              * 自适应（按键 flex grow），模式/面板切换时会按新行数重新分摊。
              */
@@ -761,14 +695,14 @@ static void modal_build_keyboards(lv_obj_t *ta, bool search)
             lv_obj_align(s_ime_box, LV_ALIGN_BOTTOM_MID, 0, -UI_PX_H(4));
             lv_pinyin_ime_attach(s_ime, ta);
     /*
-     * ★ 语音输入：把宿主（WebSocket + 板载麦克风）接到这把键盘上。
-     *   必须在 attach(ime, ta) **之后** —— 组件要先有会话，我们再补 host 回调；
+     * 语音输入：把宿主（WebSocket + 板载麦克风）接到这把键盘上。
+     *   必须在 attach(ime, ta) 之后 —— 组件要先有会话，我们再补 host 回调；
      *   识别期间会自动暂停播放（见 voice_service.cc 的 on_voice_state）。
      */
     voice_service_attach_ime(s_ime);
             lv_pinyin_ime_show(s_ime);
             /*
-             * ★ 键盘挂在 lv_layer_top() 上、只建一次；而**每次开浮层都会新建一个
+             * 键盘挂在 lv_layer_top() 上、只建一次；而**每次开浮层都会新建一个
              * scrim**（同样是 layer_top 的子对象，排在后面）—— 于是第二次开始
              * 打开搜索，遮罩就压在键盘之上，键盘看得到却点不动。
              * 把键盘提到最后一个子对象，保证它永远在遮罩之上。
@@ -778,11 +712,11 @@ static void modal_build_keyboards(lv_obj_t *ta, bool search)
         return;
     }
 
-    /* 歌单 ID：纯数字就够 —— 键盘开成**数字键盘**（LVGL 自带的 NUMBER 布局：
+    /* 歌单 ID：纯数字就够 —— 键盘开成数字键盘（LVGL 自带的 NUMBER 布局：
      * 0-9 + 退格 + ✓，见 kb_map_num），并且输入层也只接受数字。
      * 两道都做：键盘解决"按键太大/找不着数字"，accepted_chars 解决"接上实体键盘
      * 或切到字母布局时仍能打进字母"（那些键按了也不会进文本）。
-     * ⚠ 数字布局里那个 ⌨ 键会让键盘切回字母布局，所以输入层的过滤不能省。 */
+     * 数字布局里那个 ⌨ 键会让键盘切回字母布局，所以输入层的过滤不能省。 */
     if (s_ime) {
         lv_pinyin_ime_attach(s_ime, NULL);
         lv_pinyin_ime_hide(s_ime);
@@ -797,7 +731,7 @@ static void modal_build_keyboards(lv_obj_t *ta, bool search)
         lv_obj_add_event_cb(s_kb, [](lv_event_t *e) { (void)e; ao_modal_close(); },
                             LV_EVENT_CANCEL, NULL);
     }
-    lv_keyboard_set_mode(s_kb, LV_KEYBOARD_MODE_NUMBER);   /* ★ 打开就是数字键盘 */
+    lv_keyboard_set_mode(s_kb, LV_KEYBOARD_MODE_NUMBER);   /* 打开就是数字键盘 */
     lv_keyboard_set_textarea(s_kb, ta);
     lv_obj_remove_flag(s_kb, LV_OBJ_FLAG_HIDDEN);
     /* 同上：歌单 ID 键盘也可能被后来新建的 scrim 压住 */
@@ -835,8 +769,7 @@ void ao_modal_open(int kind)
                                                 : "请输入歌单 ID"),
                                NULL);
     s_modal_ta = ta;
-    /* 歌单 ID 只能输数字（用户要求）：输入层直接挡掉非数字字符。
-     * 键盘侧还有一道 `LV_KEYBOARD_MODE_NUMBER`（见 modal_build_keyboards）。 */
+    /* 歌单 ID 仅接受数字。 */
     if (!rename && !search) {
         lv_textarea_set_accepted_chars(ta, "0123456789");
     }

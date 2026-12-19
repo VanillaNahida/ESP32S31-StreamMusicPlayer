@@ -1,23 +1,4 @@
-/*
- * os_stream_url.cc —— 302 解析链：拿到音频最终直链（+ 估时长）
- *
- * 逐字搬自原 online_service.cc：
- *   mp3_bitrate_bps          1504–1524
- *   online_song_stream_info  1532–1654
- *   online_song_stream_url   1656–1741
- *
- * ★ 这条链路上的东西**一律不许改**（拆分要求点名）：
- *   - `esp_http_client_open` + `fetch_headers` + `get_status_code` + 手动重定向；
- *   - 每条错误文案（"重定向缺少 Location" / "服务器返回 HTTP %d（版权受限？）" /
- *     "重定向次数过多"）——它们会经 online_last_error() 变成 UI 的 Toast；
- *   - 四处 `http_sink_t probe` 的 cfg（timeout 15000 / buffer_size 4096 /
- *     buffer_size_tx 4096 / disable_auto_redirect / keep_alive false）。
- *
- * ⚠ 与 http_get_text/http_download 的**已知不一致**（蓝图 R2）：这里（还有
- *   online_song_stream_url）**不处理相对 Location**，直接用 Location 原文。
- *   本次拆分**照搬这个不一致**（零行为变化），不在重构里顺手统一 —— 要统一得单独
- *   评估并单测 `Location: /x/y`（网易云 CDN 目前给的都是绝对地址）。
- */
+/* 跟随重定向获取可播放地址。 */
 #include "internal/os_stream_url.h"
 
 #include <stdio.h>
@@ -84,29 +65,17 @@ esp_err_t online_song_stream_info(const online_song_t *song, char *out, size_t c
     }
 
     /*
-     * ★ QQ 音乐是**另一条**取流链路（2026-11）：
+     * QQ 音乐是另一条取流链路（2026-11）：
      *   服务端 /qq/song/{mid}/play_url 已经把 CDN 拼好了，直接就是最终地址，
      *   既没有 302、也没有"码率×长度"可算 —— 时长直接用元数据里的 dur_sec。
      *   拿不到音源（无版权 / 非 VIP）返回 ESP_ERR_NOT_FOUND，由上层提示，
-     *   **不要**再退回下面的网易云逻辑（那个 id 是 QQ 的，会取到别人的歌）。
+     *   不要再退回下面的网易云逻辑（那个 id 是 QQ 的，会取到别人的歌）。
      */
     if (song->src == ONLINE_SRC_QQ) {
         return online_qq_song_url(song, out, cap, out_bytes, out_dur_ms);
     }
 
-    /*
-     * ★★ 一律先走"**当前登录 CK + 自建中间件**"拿直链（2026-10 用户要求）。
-     *
-     * 为什么不能再用 meting 的 url：它是**匿名**请求，会员 / 数字专辑歌曲只会下发
-     * **30 秒试听片段**（真机实测 Content-Length 439 KB ≈ 128 kbps 的 27 秒，
-     * 而元数据时长是整首 —— 顺带把 seek 映射、进度条、"提前结束"判据全带偏了）。
-     * 带 CK 请求 `/song/url/v1` 拿到的才是**完整**直链，会员歌就能整首听。
-     *
-     * ⚠ 2026-11：meting 代理已下线（/meting/api* 一律 404），所以这里的兜底
-     * 只剩"歌记录里存的旧 audio_url"—— 那是旧歌单文件（`/sdcard/online/pl_*.bin`）
-     * 里带的历史字段，**新抓的歌单不会再填它**。保留它只是为了让老歌单里的歌
-     * 还能放（那种地址会过期，403 由 app 层重刷链路兜）。
-     */
+    /* 使用当前账号凭证请求播放直链，匿名请求可能只返回试听片段。 */
     if (song->id != 0) {
         char sid[16];
         snprintf(sid, sizeof(sid), "%u", (unsigned)song->id);
@@ -141,7 +110,7 @@ esp_err_t online_song_stream_info(const online_song_t *song, char *out, size_t c
         cfg.disable_auto_redirect = true;
         cfg.keep_alive_enable     = false;
         /*
-         * ★ buffer_size 默认只有 512 字节，而它要装下**整个请求行 + 请求头**。
+         * buffer_size 默认只有 512 字节，而它要装下整个请求行 + 请求头。
          *   账号接口把 cookie 塞在 URL 里（MUSIC_U 一个值就 ~550 字符），稍不留神
          *   就超过 512 → 日志 `E HTTP_CLIENT: Out of buffer` + `GET failed (ESP_FAIL)`，
          *   表现为"扫码 803 成功了，但账号信息/歌单全拿不到"（2026-10 真机踩了两轮）。
@@ -149,7 +118,7 @@ esp_err_t online_song_stream_info(const online_song_t *song, char *out, size_t c
          */
         cfg.buffer_size           = 4096;
         /*
-         * ★★ 光是 buffer_size 不够！IDF 的 esp_http_client.c:1783 把**请求行**
+         * 光是 buffer_size 不够！IDF 的 esp_http_client.c:1783 把请求行
          *   （method + path + "?" + query）拼进 `client->buffer_size_tx`，超了就报
          *   `E HTTP_CLIENT: Out of buffer` 并直接返回 -1 —— 而 **buffer_size_tx 是独立
          *   字段**，默认只有 512，跟 buffer_size 无关。账号接口把整条 cookie 放在 query
@@ -240,7 +209,7 @@ esp_err_t online_song_stream_url(const online_song_t *song, char *out, size_t ca
         return online_qq_song_url(song, out, cap, NULL, NULL);
     }
 
-    /* ★ 同上：先用"登录 CK + 中间件"拿直链，失败才退回旧地址（说明见 stream_info） */
+    /* 同上：先用"登录 CK + 中间件"拿直链，失败才退回旧地址（说明见 stream_info） */
     if (song->id != 0) {
         char sid[16];
         snprintf(sid, sizeof(sid), "%u", (unsigned)song->id);
@@ -270,7 +239,7 @@ esp_err_t online_song_stream_url(const online_song_t *song, char *out, size_t ca
         cfg.disable_auto_redirect = true;
         cfg.keep_alive_enable     = false;
         /*
-         * ★ buffer_size 默认只有 512 字节，而它要装下**整个请求行 + 请求头**。
+         * buffer_size 默认只有 512 字节，而它要装下整个请求行 + 请求头。
          *   账号接口把 cookie 塞在 URL 里（MUSIC_U 一个值就 ~550 字符），稍不留神
          *   就超过 512 → 日志 `E HTTP_CLIENT: Out of buffer` + `GET failed (ESP_FAIL)`，
          *   表现为"扫码 803 成功了，但账号信息/歌单全拿不到"（2026-10 真机踩了两轮）。
@@ -278,7 +247,7 @@ esp_err_t online_song_stream_url(const online_song_t *song, char *out, size_t ca
          */
         cfg.buffer_size           = 4096;
         /*
-         * ★★ 光是 buffer_size 不够！IDF 的 esp_http_client.c:1783 把**请求行**
+         * 光是 buffer_size 不够！IDF 的 esp_http_client.c:1783 把请求行
          *   （method + path + "?" + query）拼进 `client->buffer_size_tx`，超了就报
          *   `E HTTP_CLIENT: Out of buffer` 并直接返回 -1 —— 而 **buffer_size_tx 是独立
          *   字段**，默认只有 512，跟 buffer_size 无关。账号接口把整条 cookie 放在 query

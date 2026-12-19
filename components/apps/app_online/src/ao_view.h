@@ -1,20 +1,4 @@
-/*
- * ao_view.h —— 在线音乐**歌单页的两种版式**（列表 / 详情），两个页面共用一份
- *
- * 第 0 页「我的歌单」和第 1 页「我添加的歌单」长得一模一样：
- *
- *   列表模式（在线音乐主界面.svg）：            详情模式（歌单曲目详情页.svg）：
- *     "歌单 · 14 个"                             ┌───────┐  01 曲名        歌手
- *     [●] 每日推荐        每天更新               │ 封面   │  ────────────────
- *     ─────────────────────────                  │ 184x184│  02 曲名        歌手
- *     [ ] 香草味…         645 首                 └───────┘  ────────────────
- *                                                歌单名                     …
- *                                                副标题
- *                                                (▶ 播放全部)
- *
- * 两者的清单**是同一个对象**（只是换位置/换宽），所以翻页/滚动状态不丢。
- * 页面只负责"往 ao_view_list() 里填行"，版式切换由本模块做。
- */
+/* 账号歌单和添加的歌单共用列表与详情视图。 */
 #pragma once
 
 #include <stdbool.h>
@@ -34,7 +18,7 @@ typedef struct {
     lv_obj_t *left;        /* 详情模式左列（封面卡片 + 歌单名 + 播放全部） */
     lv_obj_t *cover;       /* 封面卡片本体（圆角 + clip_corner，两个封面图都被它裁） */
     lv_obj_t *cover_img;   /* 真封面（第一首歌的封面；没解好时隐藏） */
-    lv_obj_t *cover_def;   /* **默认封面**（assets/defalut_cover.png 烘的位图；有真封面时隐藏） */
+    lv_obj_t *cover_def;   /* 默认封面（assets/defalut_cover.png 烘的位图；有真封面时隐藏） */
     lv_obj_t *name;        /* 卡片下方歌单名（封面上不再写字，见 ao_view.cc） */
     lv_obj_t *desc;        /* 卡片下方副标题（"N 首 · 第 x/y 页"，跟着歌单名自适应下移） */
     lv_obj_t *play_all;    /* "播放全部"胶囊 */
@@ -57,7 +41,7 @@ void ao_view_list_mode(ao_view_t *v, const char *hint_text);
 void ao_view_detail_mode(ao_view_t *v, const char *name, const char *desc);
 
 /*
- * 选"左卡片显示哪首歌的封面"（约定传歌单第一首；「我喜欢的音乐」传**最新收藏**那首，
+ * 选"左卡片显示哪首歌的封面"（约定传歌单第一首；「我喜欢的音乐」传最新收藏那首，
  * 见 ao_page_acct.cc 的 acct_fav_cover_song）。
  * 内部会排一次异步抓取；解好之后经 ao_pl_cover 的回调自动贴到 cover_img。
  */

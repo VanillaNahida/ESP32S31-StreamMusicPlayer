@@ -1,25 +1,4 @@
-/*
- * as_page_about.cc —— 关于本机（设备信息页）+ 芯片温度传感器
- *
- * 原 app_settings.cc 1627–2005 行**整段搬迁**：
- *   - 设备信息页说明注释（1629–1644）
- *   - s_about_* 值 label（1645–1651）
- *   - 芯片温度传感器（1653–1728）→ 含 about_tsens_acquire / release / update
- *   - ABOUT_TICK_MS（1730）
- *   - about_fmt_bytes（1736–1752）→ 移到 as_fmt.cc，改名 as_fmt_bytes（纯逻辑）
- *   - about_fmt_mac（1755–1764）→ 仍在**本文件**（它要 esp_read_mac，
- *     与"纯逻辑"分册的定位不符；只此一处调用，就不搬去 as_fmt.cc 了）
- *   - about_section / about_add / about_refresh_live / about_tick /
- *     about_chip_name / about_fill_static / about_on_delete / page_about
- *
- * ⚠ 保留的语义（拆分时不许改）：
- *   1. 温度传感器 **install 一次、enable/disable 随页面生命周期**，
- *      装不上就置 `s_about_tsens_dead` 不再重试；
- *   2. 读数**不能用 %f**（本工程 newlib 是 nano 配置），整数域四舍五入到 0.1 °C；
- *   3. 离开页面 `about_on_delete` 必须先 `about_tsens_release()` 再清 label 指针；
- *   4. `about_fill_static` 里的 `esp_image_get_metadata` 等 IDF 调用**保持在 LVGL 任务**
- *      （一次性构建，不进后台任务）。
- */
+/* 关于本机和设备信息。 */
 #include <stdint.h>
 #include <stdio.h>
 
@@ -48,24 +27,9 @@
 
 static const char *TAG = "app_settings";
 
-/* ================================================================== 关于本机 */
+/* 关于本机 */
 
-/*
- * 设备信息页（需求：设置 →「关于本机」点进去，看硬件与系统详情）。
- *
- * 五组：芯片 / Flash / 内存 / 网络标识 / 系统。数据全部来自 IDF 的**只读查询**接口，
- * 不需要初始化任何驱动，也不占运行时资源：
- *   - 芯片：esp_chip_info() + esp_clk_cpu_freq()
- *   - Flash：esp_flash_get_size()（芯片总容量）+ 运行分区的 address/size
- *            + esp_image_get_metadata()（镜像实际长度 → 才能算"还剩多少"）
- *   - 内存：heap_caps_*（内部 RAM 与 PSRAM 分开问）
- *   - MAC：esp_read_mac() **直接读 eFuse**，Wi-Fi / 蓝牙关着也能读到
- *   - 系统：esp_app_get_description() + esp_timer_get_time() + LVGL 版本宏
- *
- * ★ "会变的"几行（可用内存 / 运行时长 / SD 卡）挂在 1 s 的 lv_timer 上**只改文本**，
- *   不重建控件 —— 重建会把滚动位置和触摸状态一起弄乱（存储页同理，见 storage_rebuild）。
- *   一次性填完就不动的那些行，连句柄都不用留。
- */
+/* 关于本机的设备信息页。 */
 static lv_obj_t   *s_about_body;
 static lv_timer_t *s_about_timer;
 static lv_obj_t   *s_about_lv_sram;     /* 值 label：SRAM 可用 */
@@ -74,26 +38,8 @@ static lv_obj_t   *s_about_lv_uptime;   /* 值 label：运行时长 */
 static lv_obj_t   *s_about_lv_sd;       /* 值 label：SD 卡 */
 static lv_obj_t   *s_about_lv_temp;     /* 值 label：芯片温度 */
 
-/* --------------------------------------------------------- 芯片温度传感器 */
-/*
- * 需求追加：显示芯片温度。
- *
- *   - 用 IDF 的 temperature_sensor 驱动（组件 `esp_driver_tsens`）。S31 **支持**该外设
- *     （`CONFIG_SOC_TEMP_SENSOR_SUPPORTED=y`），而且 `SOC_TSENS_IS_INDEPENDENT_FROM_ADC=1`
- *     —— 它**不跟 ADC 共用寄存器**，而本板的六个按键正是 ADC1 读的，这点很关键：
- *     别换成任何"共享 ADC"的方案，否则会干扰按键。
- *   - 量程只能选芯片给定的几档（表在
- *     `esp_hal_ana_conv/esp32s31/temperature_sensor_periph.c`）：
- *     50~125(±3) / 20~100(±2) / **-10~80(±1)** / -30~50(±2) / -40~20(±3)。
- *     取 **-10~80**：日常环境温度落在这一档，且误差最小（±1 °C）。
- *     ⚠ 请求的 [min,max] 必须被某一档**完整包住**，否则 install 会报
- *     "the boundary you gave cannot meet the range of internal temperature sensor"。
- *   - **装一次、按页面生命周期开关**：enable 会给传感器上电（它在低功耗域），
- *     离开页面就 disable，不常驻耗电；install 只做一次（它内部要 malloc 一份量程表，
- *     反复装会反复分配）。
- *   - 读数**不能用 %f**：本工程 newlib 是 nano 配置，printf 不支持浮点 ——
- *     在整数域四舍五入到 0.1 °C 再拼字符串。
- */
+/* 芯片温度传感器 */
+/* 读取芯片内部温度，不能作为环境温度。 */
 static temperature_sensor_handle_t s_about_tsens;
 static bool     s_about_tsens_on;
 static bool     s_about_tsens_dead;     /* 装不上/读不了：别每进一次页面就重试 */
@@ -278,7 +224,7 @@ static void about_fill_static(void)
     char buf[48];
     char v[48];
 
-    /* ---------------------------------------------------------------- 芯片 */
+    /* 芯片 */
     esp_chip_info_t chip = {};
     esp_chip_info(&chip);
     about_section("芯片");
@@ -289,7 +235,7 @@ static void about_fill_static(void)
     about_add(LV_SYMBOL_LIST, 0x6E6E78, "核心", buf, NULL);
     /*
      * CPU 频率：用 Kconfig 值而不是 esp_clk_cpu_freq() —— 后者声明在
-     * `esp_private/esp_clk.h`（私有头，别碰）。本工程**没开电源管理/DFS**
+     * `esp_private/esp_clk.h`（私有头，别碰）。本工程没开电源管理/DFS
      * （sdkconfig 里没有 CONFIG_PM_ENABLE），主频开机定死，配置值就是运行时值。
      * 哪天真开了 DFS，这里要换成运行时查询（`esp_pm_...` 或私有头）。
      */
@@ -299,7 +245,7 @@ static void about_fill_static(void)
      * 用 POWER/电源符号示意"发热"这一档） */
     about_add(LV_SYMBOL_POWER, 0xE8973A, "芯片温度", "-", &s_about_lv_temp);
 
-    /* --------------------------------------------------------------- Flash */
+    /* Flash */
     about_section("Flash 存储");
     uint32_t flash_size = 0;
     if (esp_flash_get_size(NULL, &flash_size) == ESP_OK && flash_size > 0) {
@@ -328,7 +274,7 @@ static void about_fill_static(void)
         }
     }
 
-    /* ----------------------------------------------------------------- 内存 */
+    /* 内存 */
     about_section("内存");
     const size_t sram_total = heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
     as_fmt_bytes(sram_total, buf, sizeof(buf));
@@ -346,7 +292,7 @@ static void about_fill_static(void)
     }
     about_add(LV_SYMBOL_SAVE, 0x3E9E86, "PSRAM 可用", "-", &s_about_lv_psram);
 
-    /* ------------------------------------------------------------- 网络标识 */
+    /* 网络标识 */
     about_section("网络标识");
     about_fmt_mac(ESP_MAC_WIFI_STA, buf, sizeof(buf));
     about_add(LV_SYMBOL_WIFI, 0x3E9E86, "Wi-Fi MAC", buf, NULL);
@@ -355,7 +301,7 @@ static void about_fill_static(void)
     about_fmt_mac(ESP_MAC_BT, buf, sizeof(buf));
     about_add(LV_SYMBOL_BLUETOOTH, 0x4A6FA5, "蓝牙 MAC", buf, NULL);
 
-    /* ----------------------------------------------------------------- 系统 */
+    /* 系统 */
     about_section("系统");
     const esp_app_desc_t *app = esp_app_get_description();
     if (app) {

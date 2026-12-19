@@ -1,19 +1,6 @@
-# ============================================================================
-# ESP32-S31-Korvo-1 流媒体音乐播放器  sdkconfig.defaults
-#
-# 注意：components/gen_bmgr_codes/board_manager.defaults 由 esp_board_manager
-#       生成，**优先级高于本文件**。凡芯片/开发板级配置（CPU 频率、PSRAM 模式、
-#       Codec 选型、Flash 参数）一律以 board_manager.defaults 为准，本文件只放
-#       项目自身的软件配置，不重复声明板级项。
-#
-# 参考：开发指南 9.1；与官方 esp_board_manager 示例冲突时以官方为准。
-# ============================================================================
+# ESP32-S31-Korvo-1 项目默认配置。板级配置由 esp_board_manager 生成。
 
-# ---------------------------------------------------------------------------
-# 音频管线（esp_audio_simple_player / ESP-GMF）
-#   本板 I2S 固定 48 kHz / 16 bit / 2ch TDM，所以重采样目标设 48000，
-#   并打开声道与位深转换，保证交给 ES8389 的 PCM 格式恒定。
-# ---------------------------------------------------------------------------
+# 板载音频使用 48 kHz TDM。
 CONFIG_ESP_AUDIO_SIMPLE_PLAYER_RESAMPLE_EN=y
 CONFIG_AUDIO_SIMPLE_PLAYER_RESAMPLE_DEST_RATE=48000
 CONFIG_ESP_AUDIO_SIMPLE_PLAYER_CH_CVT_EN=y
@@ -21,36 +8,16 @@ CONFIG_AUDIO_SIMPLE_PLAYER_CH_CVT_DEST=2
 CONFIG_ESP_AUDIO_SIMPLE_PLAYER_BIT_CVT_EN=y
 CONFIG_AUDIO_SIMPLE_PLAYER_BIT_CVT_DEST_16BIT=y
 
-# ---------------------------------------------------------------------------
-# 射频共存：Wi-Fi 与经典蓝牙共用 2.4 GHz，必须开启
-# ---------------------------------------------------------------------------
+# Wi-Fi 和经典蓝牙共用 2.4 GHz 射频。
 CONFIG_SW_COEXIST_ENABLE=y
 
-# ---------------------------------------------------------------------------
-# 经典蓝牙（片内 BR/EDR，A2DP Source + AVRCP Target）
-#
-# 本工程只用经典蓝牙（A2DP 源推流给耳机/音箱），**不要开 BLE**：
-#   控制器的工作模式由 CONFIG_BTDM_CTRL_MODE_* 这一组选择项决定，默认是
-#   BLE_ONLY。BLE_ONLY 下 BR/EDR 射频根本没起来，而
-#   bt_service_init() 调的是 esp_bt_controller_enable(ESP_BT_MODE_CLASSIC_BT)，
-#   于是经典蓝牙不可用：esp_bluedroid_init() 在等 BR/EDR 控制器的 HCI 应答时
-#   卡住，bt_service 永远停在 BT_ST_UNINIT —— 设置页的蓝牙扫描点不动
-#   （"蓝牙不可用（初始化失败或未就绪）"）。
-#   官方 esp_bt_audio 示例 examples/bt_audio/sdkconfig.defaults.esp32s31.classic
-#   就是"只留经典蓝牙 + BTDM_CTRL_MODE_BR_EDR_ONLY"。
-#   注意：BTDM_CTRL_MODE_BR_EDR_ONLY=y 之后，Kconfig 里
-#   `config BT_BLE_ENABLED depends on BT_BLUEDROID_ENABLED && (!BTDM_CTRL_MODE_BR_EDR_ONLY)`
-#   会让 BLE 选项**直接消失**（自动为 n），所以这里不必再写 CONFIG_BT_BLE_ENABLED=n
-#   （写了对不可见符号赋值，confgen 会告警"undefined symbol"）。
-# ---------------------------------------------------------------------------
+# 经典蓝牙用于 A2DP 和 AVRCP，保留 BR/EDR 支持。
 CONFIG_BT_ENABLED=y
 CONFIG_BT_CLASSIC_ENABLED=y
 # 控制器只跑 BR/EDR（必须与 bt_service.cc 里的 ESP_BT_MODE_CLASSIC_BT 一致）
 CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY=y
 
-# ---------------------------------------------------------------------------
 # LVGL 9.5
-# ---------------------------------------------------------------------------
 CONFIG_LV_COLOR_DEPTH_16=y
 # 深色主题：LVGL 默认是浅色主题，不打开的话派生控件会是浅底深字
 CONFIG_LV_THEME_DEFAULT_DARK=y
@@ -58,19 +25,11 @@ CONFIG_LV_THEME_DEFAULT_DARK=y
 # pack_fonts.py 校验每个字形的范围。切换描述符布局时须同时更新 app 和 fonts.bin。
 CONFIG_LV_FONT_FMT_TXT_LARGE=n
 
-# LVGL 自带的 examples / demos 不参与编译：它们只是官方演示，app 从不调用，
-# 开着会让每次构建多编上千个文件（而且 examples 里会用到被下面关掉的控件）。
+# 不编译 LVGL 示例和演示。
 # CONFIG_LV_BUILD_EXAMPLES is not set
 # CONFIG_LV_BUILD_DEMOS is not set
 
-# ---------------------------------------------------------------------------
-# 关掉本工程**完全没用到的** LVGL 控件（2026-12，省 app 槽空间）
-#
-# 全量重编后 app 镜像一度超出 9.56 MB 槽位约 50 KB。仓库里实际用到的控件只有
-# button / label / image / textarea / keyboard / slider / bar / switch / spinner
-# （spinner 内部依赖 arc，故 arc 保留）；其余控件关掉既省 flash 也少编源文件。
-# 以后要用某个控件时，把对应行改回 y 即可。
-# ---------------------------------------------------------------------------
+# 裁剪未使用的 LVGL 控件以节省应用分区空间。新增控件时检查依赖。
 # CONFIG_LV_USE_ANIMIMG is not set
 # CONFIG_LV_USE_CALENDAR is not set
 # CONFIG_LV_USE_CANVAS is not set
@@ -91,190 +50,97 @@ CONFIG_LV_FONT_FMT_TXT_LARGE=n
 # CONFIG_LV_USE_TABVIEW is not set
 # CONFIG_LV_USE_TILEVIEW is not set
 # CONFIG_LV_USE_WIN is not set
-# 下面几项没用到：
-#   - GRID 布局：工程只用 flex；
-#   - simple 主题：工程用 theme_default；
-#   - ARCLABEL：没有弧线标签。
 # CONFIG_LV_USE_GRID is not set
 # CONFIG_LV_USE_THEME_SIMPLE is not set
 # CONFIG_LV_USE_ARCLABEL is not set
 
-# coredump：app 槽只剩几百字节，先把"崩溃转储写 flash"关掉（panic 回溯仍从串口打印）。
-# 以后腾出空间/改分区表再打开；coredump 分区保留不删。
+# Flash 核心转储在下方也有配置，排查时以生成的 sdkconfig 为准。
 # CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH is not set
 CONFIG_ESP_COREDUMP_ENABLE_TO_NONE=y
 
-# 屏幕刷新周期：帧率上限 50 fps（2026-12 需求）。
-#   20 ms = 50 fps；面板扫描 ≈56 Hz，留出余量给 Wi-Fi/蓝牙/音频。
-#   ui_core 启动时也会把刷新定时器固定成 20 ms（不再分动画/空闲档），
-#   这里保持一致，避免开机到 ui_core_init 之间用别的周期。
+# 20 ms 刷新周期对应 50 FPS 上限。
 CONFIG_LV_DEF_REFR_PERIOD=20
 # 样式缓存：命中后省掉每次绘制时的样式链表查找，官方推荐的低风险提速项
 CONFIG_LV_OBJ_STYLE_CACHE=y
 
-# 性能显示器：屏幕右下角常驻 "xx FPS, xx% CPU"（LVGL 的 sysmon，画在 sys 层，
-# 不会被本工程的 top 层 UI 遮住）。
-# CPU 一栏是 LVGL 自身占用：本工程 LV_USE_OS = LV_OS_NONE，
-# lv_os_get_idle_percent() 由 lv_os_none.c 提供（即 lv_timer_get_idle()），数值真实；
-# **不要**改成 LV_OS_FREERTOS：那条实现靠 FreeRTOS 任务切换 trace 钩子累计空闲时间，
-# 本工程没挂那些钩子，idle 会恒为 0，CPU 就永远显示 100%。
+# LVGL 性能监视器显示刷新帧率和任务负载。
 CONFIG_LV_USE_SYSMON=y
 CONFIG_LV_USE_PERF_MONITOR=y
 # sysmon 的 subject/observer 实现（lv_observer.c），不开则链不上 lv_sysmon
 CONFIG_LV_USE_OBSERVER=y
 
-# 绘制单元数量：esp_lvgl_adapter 的 PPA 加速要求保持 1（见 esp_lvgl_adapter
-# README「PPA/DMA2D 加速」），因此**不要**为了多核并行改成 2。
+# esp_lvgl_adapter 的 PPA 加速要求单个绘制单元。
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
 
-# PPA（Pixel Processing Accelerator，带 2D-DMA）硬件加速 —— **走 esp_lvgl_adapter
-# 自己的实现，不开 LVGL 原生 PPA draw unit**。
-#
-# bsp_display.cc 把 disp_cfg.profile.enable_ppa_accel 置 true 后，esp_lvgl_adapter
-# 会为 RGB565 注册自定义 blend/fill 处理器（lvgl_ppa_accel_v9.c），把填充与
-# alpha 混合从 CPU 挪到 PPA —— 浮层/列表的半透明混合主要吃这部分
-# （页面切换的滑屏动画已在 2026-12 去掉）。这条路只依赖 CONFIG_SOC_PPA_SUPPORTED，不需要
-# CONFIG_LV_USE_PPA。
-#
-# ⚠ 不要在这里开 CONFIG_LV_USE_PPA=y：那是 LVGL 9.5 自带的 espressif PPA draw
-# unit，它要求 CONFIG_LV_DRAW_BUF_ALIGN == CONFIG_CACHE_L2_CACHE_LINE_SIZE，
-# 且需要把 esp_driver_ppa 的头文件路径接进 lvgl 组件（9.5.0 的 CMake 没做），
-# 实测开了会直接编译失败（#error + driver/ppa.h 找不到）。两个 PPA 是重复的，
-# 用适配器那条就够了。
+# PPA 由 esp_lvgl_adapter 接管。LVGL 9.5 原生 PPA 另有对齐和驱动依赖，勿重复开启。
 
 # 实测 FPS 统计：esp_lvgl_adapter 的帧计数（约 1 s 更新一次）。
 # 串口 `fps` 命令读它，用于验证"稳定 50 fps 上限"。
 CONFIG_ESP_LVGL_ADAPTER_ENABLE_FPS_STATS=y
 
-# ---------------------------------------------------------------------------
-# 编译优化级别 —— 动画帧率的**头号因素**（本工程一直漏了这一项）
-#
-# 不写这一项时 IDF 用的是 -Og（"为调试优化"，几乎不做内联/强度削减），而 LVGL 是
-# **纯软件渲染**：一帧 800×480 的滑屏动画要做几十万次填充/字形混合，渲染循环在
-# -Og 下比 -O2/-Os 慢一倍以上 —— 表现就是"切页有点卡"。
-# esp_lvgl_adapter README 也把 CONFIG_COMPILER_OPTIMIZATION_PERF 列在推荐配置里。
-#
-# 选 SIZE(-Os) 控制固件体积，保留函数内联、寄存器分配和循环优化。
-#
-# 副作用：栈回溯里的行号/变量会比 -Og 难读一些（发布固件可接受）。
-# ---------------------------------------------------------------------------
+# 优先控制应用镜像大小。
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 
-# ---------------------------------------------------------------------------
-# LVGL 用 C 库的 string / sprintf（esp_lvgl_adapter README 推荐项）
-#   LVGL 自带的 lv_strlen/lv_snprintf 是逐字节的简化实现，标签排版、样式查找
-#   这些热路径上调用很频繁；换成 newlib 的实现更快，而且省掉 LVGL 那份代码。
-#   附带好处：lv_label_set_text_fmt("...%.1f MB") 的浮点格式化由 newlib 处理，
-#   行为与 printf 完全一致。
-# ---------------------------------------------------------------------------
+# LVGL 字符串和格式化操作使用 C 库。
 CONFIG_LV_USE_CLIB_STRING=y
 CONFIG_LV_USE_CLIB_SPRINTF=y
 
-# ---------------------------------------------------------------------------
-# LVGL 内存分配（本地音乐列表崩溃的根因所在，别改回去）
-#
-# 默认是 LVGL 内置堆，上限就是 CONFIG_LV_MEM_SIZE_KILOBYTES = 64 KB。
-# 本地列表页 512 首 × 5 个控件 ≈ 2500 个对象，64 KB 必然不够；而一旦分配失败，
-# LVGL 会执行 LV_ASSERT_MALLOC → LV_ASSERT_HANDLER，**默认实现就是 `while(1)`**，
-# 直接把调用它的任务锁死（实测：看门狗反复报 "CPU 0: sd_scan"，
-# 寄存器停在 lv_obj_allocate_spec_attr）。
-#
-# 改成 C 库 malloc：内存取自 ESP-IDF 堆，内部 RAM 用尽时会自动落到 PSRAM
-# （CONFIG_SPIRAM_USE_MALLOC=y），并省掉 64 KB 常驻 .bss。
-# 这也是 esp_lvgl_adapter README「推荐的 SDKCONFIG 配置」中的一条。
-# ---------------------------------------------------------------------------
+# LVGL 使用系统堆，避免长列表耗尽固定内存池。
 CONFIG_LV_USE_CLIB_MALLOC=y
 # 分配失败只当"这个控件没建出来"，绝不死循环：设备上不能因为一次 OOM 就卡死
 CONFIG_LV_USE_ASSERT_MALLOC=n
 
-# UI 中文实际用 components/ui_font 里的位图字体 ui_font_sc16（GB2312 全集，
-# 见 AGENTS.md 第 8 节）。下面这个内置 CJK 字体只含 1338 个常用汉字，
-# 已经没有任何代码引用它，链接器会整块丢掉，不占 flash，因此保留默认值即可。
+# 项目中文界面使用 ui_font 加载的分区字体。
 CONFIG_LV_FONT_SOURCE_HAN_SANS_SC_16_CJK=y
 CONFIG_LV_FONT_MONTSERRAT_14=y
 CONFIG_LV_FONT_MONTSERRAT_20=y
 CONFIG_LV_FONT_MONTSERRAT_40=y
-# ⚠ 不要再打开 CONFIG_LV_FONT_MONTSERRAT_22：22 px 那一档现在用的是项目自带的
-#   中文位图字体 ui_font_sc22（components/ui_font，见 partitions.csv 的注释），
-#   Montserrat 22 只会白占 ~70 KB flash。
+# 22 px 标题由项目字体提供。
 
-# 渐变停靠点：设计稿的背景是 3 段线性渐变（#132536 → #0E1722 → #0A0F16），
-# 而 LVGL 默认 LV_GRADIENT_MAX_STOPS=2 只支持两段。4 段足够，且 RAM 只影响
-# lv_grad_dsc_t（每个样式 4 个 stop，几十字节）。
+# 渐变背景至少需要三个色标。
 CONFIG_LV_GRADIENT_MAX_STOPS=4
 
-# ---------------------------------------------------------------------------
-# 拼音输入法（lvgl_pinyin_ime）
-#   词库放 dict 分区；用户词库放 usr 分区
-# ---------------------------------------------------------------------------
+# 拼音词库放在 dict 分区，用户词库使用 usr 分区。
 CONFIG_LV_PINYIN_IME_DICT_SRC_PARTITION=y
 CONFIG_LV_PINYIN_IME_USER_PARTITION="usr"
-# 组件只有 EMBEDDED / PARTITION 两种来源。选后者排除内嵌的 16/20 px 字形。
-# 其备用加载器编译时要求 MEMFS。main.cc 在创建键盘前传入 UI_FONT_TEXT，
-# 因此不会打开组件的 font 分区，也不需要额外烧写 font_partition.bin。
+# 选择分区字体来源以排除输入法内嵌字形。
 CONFIG_LV_PINYIN_IME_FONT_SRC_PARTITION=y
 CONFIG_LV_USE_FS_MEMFS=y
 CONFIG_LV_FS_MEMFS_LETTER=77
 
-# ---------------------------------------------------------------------------
-# 文件系统：microSD 音乐库走 FATFS，长文件名必须开
-# ---------------------------------------------------------------------------
-# 长文件名：关了就只能看到 8.3 短名（XXXXXX~1.MP3），中文全丢 —— 必须开
+# SD 曲库需要 UTF-8 长文件名支持。
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=255
-# 文件名统一 UTF-8：readdir/fopen 收发的字符串编码。
-# 默认是 ANSI/OEM(936=GBK)，于是中文歌名的路径是 **GBK 字节**，
-# 直接丢给 UI（UTF-8 字体）和日志就是一片"��ѩ����"乱码。
+# 文件路径与界面统一使用 UTF-8。
 CONFIG_FATFS_API_ENCODING_UTF_8=y
 # CODEPAGE 只影响 8.3 短名怎么生成，主路径已经是 UTF-8 了；保留 936 让
 # 中文名能生成可读的短名别名
 CONFIG_FATFS_CODEPAGE_936=y
 
-# ---------------------------------------------------------------------------
-# 蓝牙音频（A2DP Source：本机推流给耳机/音箱）
-# ---------------------------------------------------------------------------
-# ESP-GMF 的 esp_bt_audio 要求打开 A2DP + 外部编码器（SBC 在应用层用
-# esp_audio_codec 编码，是官方推荐的新设计）；AVRCP 由 BT_A2DP_ENABLE 自动
-# select，这样耳机上的播放/暂停/上下曲也能收进来（AVRCP Target）。
+# A2DP 源使用外部 SBC 编码器，蓝牙优先从 PSRAM 分配。
 CONFIG_BT_A2DP_ENABLE=y
 CONFIG_BT_A2DP_USE_EXTERNAL_CODEC=y
-# 内部 RAM 只有约 300 KB（Wi-Fi + LVGL + GMF 之后很紧张），Bluedroid 的堆优先
-# 落到 16 MB PSRAM；官方 esp32s31 经典蓝牙示例同样打开这一项
 CONFIG_BT_ALLOCATION_FROM_SPIRAM_FIRST=y
 
-# ---------------------------------------------------------------------------
-# 内存 / 任务
-# ---------------------------------------------------------------------------
-# 拼音输入法组件实测要求：app_main 栈 12288
+# 启动输入法需要足够的主任务栈。
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
-# Wi-Fi/蓝牙事件都在 esp_event 的 sys_evt 任务里派发，默认栈只有 2304 字节。
-# 扫描结果 + 一条 ESP_LOGI 就能把它爆掉（实测 "Stack protection fault in task
-# sys_evt"）：现在扫描结果已经搬到 wifi_service 自己的工作线程，
-# 这里再把 sys_evt 抬到 4096 作为第二道保险，两层都不省。
+# sys_evt 负责派发无线事件，耗时处理另交工作任务。
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
 CONFIG_FREERTOS_HZ=1000
 
-# ---------------------------------------------------------------------------
-# 分区表
-# ---------------------------------------------------------------------------
+# 分区布局
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
-# ---------------------------------------------------------------------------
-# Watchdog
-# ---------------------------------------------------------------------------
+# 任务看门狗
 CONFIG_ESP_TASK_WDT_EN=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
 
-# ---------------------------------------------------------------------------
-# 日志
-# ---------------------------------------------------------------------------
+# 日志级别
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
 
-# ---------------------------------------------------------------------------
-# 崩溃日志持久化（核心转储存 flash 的 coredump 分区）
-# ---------------------------------------------------------------------------
+# Flash 核心转储配置，需匹配分区表。
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 CONFIG_ESP_COREDUMP_CHECKSUM_CRC32=y
@@ -284,135 +150,37 @@ CONFIG_ESP_COREDUMP_CHECKSUM_CRC32=y
 # 服务端访问鉴权：API Key（Authorization: Bearer ncm_…）—— 见 main/Kconfig.projbuild
 CONFIG_ONLINE_NETEASE_API_TOKEN=""
 
-# ---------------------------------------------------------------------------
-# 内置网易云 cookie（免扫码登录）—— 见 main/Kconfig.projbuild
-#
-# 路径是**相对工程根目录**的，构建时该文件被 EMBED 进固件，
-# 设备端从中取 MUSIC_U / __csrf 用。留空 = 不启用（退回扫码登录）。
-# ⚠ 这份 cookie 等于账号凭证，别连同 assets/ncm-ck.txt 一起提交到公开仓库。
-# ---------------------------------------------------------------------------
+# 内置凭证路径相对项目根目录，切勿提交真实凭证。
 CONFIG_ONLINE_NETEASE_CK_FILE="assets/ncm-ck.txt"
 
-# ---------------------------------------------------------------------------
-# 语音输入（lvgl_pinyin_ime 的讯飞语音听写）—— 2026-10
-#
-# menuconfig 路径：Component config -> lvgl_pinyin_ime -> Voice input (iFlytek IAT)
-# 组件 Kconfig 里可配：ENABLE / APPID / APIKEY / APISECRET / ENDPOINT / LANGUAGE /
-# DOMAIN / ACCENT / SAMPLE_RATE / EOS_MS / DWA / PUNCTUATION / LIVE_PREVIEW /
-# COMMIT_MODE（追加|替换）/ TAP_MODE（切换|对讲|两者）/ KEY_K9。
-#
-# ⚠ 密钥写在这里 = 跟着固件一起发布，拿到固件就能提取出来。
-#   量产/分享固件请只留 ENABLE 与端点，三个密钥在运行时用
-#   lv_pinyin_ime_voice_set_config() 从 NVS / 服务器下发。
-# ---------------------------------------------------------------------------
+# 讯飞语音听写由拼音输入法组件提供。
 CONFIG_LV_PINYIN_IME_VOICE_ENABLE=y
 
-# ---------------------------------------------------------------------------
-# 图库 App（浏览器内图片浏览）所需的三个 LVGL 选项（2026-10）
-# ---------------------------------------------------------------------------
-# GIF：lv_gif 通过内存源播放（lv_gif_set_src 传 lv_image_dsc_t*，不走 LVGL 的
-#   FS 驱动）—— 所以**不需要** CONFIG_LV_USE_FS_*。
+# 图库的 GIF 播放和手势识别。
 CONFIG_LV_USE_GIF=y
-# 双指捏合：LVGL 的手势识别器（lv_indev_gesture）要 LV_USE_FLOAT，
-#   而它只有单精度浮点：S31 有硬件 FPU（SOC_CPU_HAS_FPU=1），float 是硬件指令，
-#   所以打开它不会把 UI 拖慢。不开这两个就没有 PINCH 事件，双指缩放无从谈起。
+# 双指缩放依赖 LVGL 浮点和手势支持。
 CONFIG_LV_USE_FLOAT=y
 CONFIG_LV_USE_GESTURE_RECOGNITION=y
 
 
-# ---------------------------------------------------------------------------
-# USB Host（UAC 声卡输出，见 docs/uac-audio.md）
-#
-# ⚠ 默认 256 字节**装不下这个声卡的配置描述符**（1 个 AudioControl + 4 个
-#   AudioStreaming alt（16/24bit × 2）+ 1 个 HID 接口），枚举阶段直接失败：
-#     E ENUM: Configuration descriptor larger than control transfer max length
-#     E ENUM: CHECK_SHORT_CONFIG_DESC FAILED
-#   → 设备永远"插着但认不到"（USB 主机栈自己都到不了类驱动那层）。
-#   代价只有一个 1 KB 的内部 RAM 缓冲。
-# ---------------------------------------------------------------------------
+# USB 声卡的配置描述符可能超过默认的 256 B。
 CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE=1024
 
-# ---------------------------------------------------------------------------
-# TLS 接收缓冲 16 KB → 8 KB（2026-10-21）
-#
-# 8 KB 仍大于绝大多数服务器的 TLS 记录（常见 ≤4 KB），风险很低、直接省 8 KB。
-# 不要降到 4 KB 以下：个别服务器会发 8/16 KB 记录，mbedTLS 会报 buffer_too_small。
-# ---------------------------------------------------------------------------
+# 缩小 TLS 接收缓冲以节省内存，遇到大记录时检查此上限。
 CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=8192
 
-# ---------------------------------------------------------------------------
-# ★ mbedTLS 的内存改从 PSRAM 拿（2026-11-16，用户："重点优化内存占用，
-#   不要让 PSRAM 吃灰"）
-#
-# 旧配置 MBEDTLS_INTERNAL_MEM_ALLOC=y，每个 TLS 会话在**内部 RAM** 常驻
-# in 8 KB + out 4 KB + SSL ctx + X.509 解析 ≈ 十几 KB，而内部 RAM 只剩百来 KB。
-# 2026-11 真机就是这样崩的（233 s / 253 s 两个时间点，不是开机那一刻）：
-#     E esp-tls-mbedtls: mbedtls_ssl_setup returned -0x008D   <- PSA -141 内存不足
-#     E esp-aes: Failed to allocate memory                    <- AES DMA 对齐缓冲
-#     E esp-tls-mbedtls: write error :-0x0084
-#     W online: GET failed (ESP_ERR_HTTP_WRITE_DATA): 
-#
-# 改成 EXTERNAL_MEM_ALLOC 后 mbedTLS 的 calloc 走 heap_caps_calloc(SPIRAM)
-# （esp-idf/components/mbedtls/port/esp_mem.c:18），内部 RAM 只留硬件 AES/GCM
-# 每次操作临时要的那一小块 DMA 对齐缓冲（S31 上 AES_MAX_CHUNK_WRITE_SIZE=1600 B，
-# 见 components/mbedtls/port/aes/dma/esp_aes_dma_core.c:53-58）—— 比常驻 12 KB 划算。
-# ⚠ 依赖 SPIRAM_USE_MALLOC（本工程 y）。若哪天改成 CAPS_ALLOC 这条选项会消失。
-# ---------------------------------------------------------------------------
+# mbedTLS 优先使用外部内存，硬件加密仍需内部 DMA 空间。
 # CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC is not set
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 
-# ---------------------------------------------------------------------------
-# ★ plain malloc 的"内部优先"阈值：4096 → 1024（2026-12）
-#
-# 2026-12 实测：Wi-Fi + 经典蓝牙 + LVGL + 在线封面/TLS 跑一阵后，内部 RAM
-# 只剩 16 KB、最大连续块 7 KB、DMA 可用块 864 B —— 表现是
-#   app_music: like task 起不来（8 KB 栈）
-#   esp-aes: Failed to allocate memory（AES DMA 要 1.6 KB 内部块）
-#   esp-tls: write error -0x0084
-# 同时间 PSRAM 还有 12.7 MB 没用。
-#
-# 降到 1024：1~4 KB 的普通 malloc 块改走 PSRAM；小于 1 KB 的热点小对象仍优先
-# 内部（LVGL 控件、短字符串），避免把最频繁的访问全部拖到 PSRAM。
-# 任务栈 / DMA 缓冲 / Wi-Fi-LWIP 都用 heap_caps 显式 caps，不受这个阈值影响。
-# 如果后续还要再挤内部 RAM，可以把它降到 512 或 0，代价是 UI 小对象变慢。
-# ---------------------------------------------------------------------------
+# 降低内部优先分配阈值，保留小块内部内存。
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
 
-# ---------------------------------------------------------------------------
-# ★ .bss 放 PSRAM（2026-12）
-#
-# 打开后 IDF 会自动把 lwIP / net80211 / pp / wpa_supplicant / Bluedroid 的 .bss
-# 搬进 PSRAM（官方文档行为，不是本工程额外 hack）；本工程另外用
-# EXT_RAM_BSS_ATTR 标了 cookie 解析暂存、WebSocket JSON、MomoTalk 消息表等纯数据。
-# 实测内部 .bss：139,872 B → 65,496 B（省 74,376 B），ext_ram.bss 74,384 B。
-#
-# ⚠ 这是本轮内存优化里收益最大、也最需要回归的一项：
-#   - 回归重点：Wi-Fi 扫描/连接、BT A2DP 连续播放、NVS 写入（拍照/设置保存）；
-#   - 如果出现 Wi-Fi/BT 异常或 cache 相关崩溃，先关掉这一项，再退回只靠
-#     任务栈搬 PSRAM + 内部 DMA 池的方案；
-#   - 不要把"会被 NVS / esp_flash_* 在关 cache 时写入的缓冲"标成 EXT_RAM_BSS_ATTR。
-# ---------------------------------------------------------------------------
+# 外置 BSS 也会影响网络和蓝牙协议栈。改动后回归 Wi-Fi、A2DP 和 NVS。
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
-# ---------------------------------------------------------------------------
-# 相机 App（2026-12）：OV3660 / SC101IOT 都要能出 640x480
-#
-# 板级 sdkconfig.defaults.board 只打开了 OV3660 的 640x480 档；
-# SC101IOT 默认只有 1280x720（15 fps）。相机 App 的拍照规格是 JPG@640x480，
-# 所以这里把 SC101IOT 的 640x480 档也编进 sensor 驱动（OV3660 那档已经默认开）。
-# 只增加一个寄存器表，不改变两颗 sensor 的默认档位（默认仍是 board 那套）。
-# ---------------------------------------------------------------------------
+# SC101IOT 使用 VGA YUV422 预览。
 CONFIG_CAMERA_SC101IOT_DVP_YUV422_640X480_15FPS=y
 
-# ---------------------------------------------------------------------------
-# ★ 内部 DMA 预留池：32 KB → 48 KB（2026-12）
-#
-# IDF 的说明：FreeRTOS 任务栈会被强制放内部 RAM，因此**也会用这个池**。
-# 实测 32 KB 池被 cover/like/music_online 这些 8~12 KB 的短任务栈切成碎片后，
-# AES DMA 连 1.6 KB 都拿不到（esp-aes: Failed to allocate memory → TLS write error）。
-# 配合上面 BSS 搬 PSRAM 释放出来的 ~74 KB 内部 RAM，把池抬到 48 KB：
-#   - 任务栈优先从这个池拿，池够大就不会把 DMA 请求挤死；
-#   - AES/JPEG 等显式 MALLOC_CAP_DMA 请求优先拿池里的连续块。
-# 如果后续内部 RAM 又紧张，优先检查这里是不是被短任务栈占满，而不是继续加池。
-# ---------------------------------------------------------------------------
+# 任务栈和 TLS DMA 共用内部预留池，监控最大连续块以发现碎片。
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=49152

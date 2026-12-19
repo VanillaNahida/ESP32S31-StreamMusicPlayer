@@ -39,27 +39,14 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "assets" / "fonts" / "DreamHanSansSC-W17.ttf"
-# 输入法词典目录（决定候选词里会出现哪些字；见 dict_charset()）。
-#
-# ⚠ **不要在这里写死绝对路径** ✗（原来写过 `D:\Codes\lvgl_pinyin_ime\...`，换机器就废 ✗）。
-#   默认值按仓库布局推导：本工程用 `override_path: ../../lvgl_pinyin_ime` 引输入法组件 ✓，
-#   所以 ROOT 的**同级目录**就是它 ✓。要换位置用命令行参数：
-#       python tools/font/gen_subset.py --dict-dir /path/to/lvgl_pinyin_ime/data/dict
+# 词典目录用于提取候选字，保持路径可移植。
 DICT_DIR_DEFAULT = ROOT.parent / "lvgl_pinyin_ime" / "data" / "dict"
 DST = ROOT / "assets" / "fonts" / "DreamHanSansSC-W17-subset.ttf"
 DST_JP1 = ROOT / "assets" / "fonts" / "DreamHanSansSC-W17-jp1.ttf"
 DST_JP2 = ROOT / "assets" / "fonts" / "DreamHanSansSC-W17-jp2.ttf"
-# ★ 生僻字/补充表**单独一份**（不进主字体）：
-#   LVGL 紧凑字形描述符的 bitmap_index 只有 **20 位** ⇒ 单份字体的字形数据上限 1 MB ✗。
-#   主字体（GB2312+ASCII+符号，4bpp）已经 ~950 KB，再并入 1 万多字会溢出
-#   （真机报 `error: #error "Too large font or glyphs in UI_FONT_SC16"` ✓）。
-#   所以拆分：主字体只放常用字，这一份放"词典新增字 + extra_chars.txt"，用 2bpp。
+# 生僻字单独打包，避免超过 LVGL 字形描述符的索引范围。
 DST_DICT = ROOT / "assets" / "fonts" / "DreamHanSansSC-W17-dict.ttf"
-# ★ 22 px 大标题字体（播放器歌名 / 歌词当前行 / 歌单名 / 账号昵称）用的子集。
-#   只收 **GB2312 第一级汉字（3755 字）+ 区 1~9 的符号标点 + ASCII**：
-#   4 bpp 全量 GB2312 在 22 px 下要 1.7 MB（fonts 分区放不下），而第一级已经覆盖
-#   ~99.7% 的日常文本；剩下的生僻字由 fallback 落到 16 px 主字体 ——
-#   同一个字**只是小一号**，不会变方框（这是这份"不完整"字体安全的前提）。
+# 22 px 标题使用独立的字符子集。
 DST_LV1 = ROOT / "assets" / "fonts" / "DreamHanSansSC-W17-lv1.ttf"
 
 
@@ -155,7 +142,7 @@ def dict_charset(dict_dir: Path) -> set:
       拼音/数字/控制字节自然被过滤掉 ✓。
     """
     chars = set()
-    # 用户自定义补充表（同目录下的 extra_chars.txt）：里面写什么就收什么 ✓
+    # 从 extra_chars.txt 读取补充字符。
     extra = dict_dir / "extra_chars.txt"
     if extra.exists():
         txt = extra.read_text(encoding="utf-8", errors="ignore")
@@ -197,10 +184,7 @@ def make_subset(chars: set, dst: Path) -> int:
         "--layout-features=",          # 去掉 GSUB/GPOS 特性，省体积
         "--no-hinting",
         "--recalc-bounds",
-        # DreamHanSansSC-W17 是**可变字体**（22 MB 的主因）。FreeType/LVGL 只需要
-        # 一个静态字面，保留变体表既没意义又会把体积撑大，且 subset 解析
-        # VarStore 会报 "unpack requires a buffer of 2 bytes"。
-        # 一次性丢掉全部变体相关表，退化成默认实例的静态字体。
+        # 将可变字体实例化为固定字重。
         "--drop-tables+=DSIG,"
         "fvar,gvar,avar,cvar,HVAR,VVAR,MVAR,STAT,"
         "BASE,GDEF,GPOS,GSUB,MATH",

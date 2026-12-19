@@ -1,11 +1,4 @@
-/*
- * as_fmt.cc —— 设置页的**纯逻辑**格式化（不依赖 LVGL、不依赖任何服务）
- *
- * 原 app_settings.cc：
- *   - storage_fmt_size_kb（1404–1418）→ as_fmt_size_kb
- *   - about_fmt_bytes    （1736–1752）→ as_fmt_bytes
- * 两个都是整数运算、不用 %f。函数体与注释**逐字搬迁**，只改了名字。
- */
+/* 设置页的纯逻辑格式化（不依赖 LVGL、不依赖任何服务） */
 #include "as_fmt.h"
 
 #include <stdio.h>

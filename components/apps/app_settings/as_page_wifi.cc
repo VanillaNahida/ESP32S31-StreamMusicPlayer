@@ -1,16 +1,4 @@
-/*
- * as_page_wifi.cc —— Wi-Fi 二级页（扫描 / 连接 / 保存 / 忘记）+ 密码输入浮层
- *
- * 原 app_settings.cc 714–1034 行**整段搬迁**（函数名 / static 名 / 注释都不动，
- * 只把通用部件的调用换成 as_* 前缀）。
- *
- * ★★ 本文件有两个必须原样保留的历史踩坑点（AGENTS.md §11.5.4）：
- *   1. 密码浮层用**自己的** `s_pw_ssid` 缓冲，不能拿列表行上的堆字符串当 user_data
- *      —— 列表每 500 ms 就可能 wifi_rebuild_list() → lv_obj_clean() 整列重建，
- *      那个指针会悬垂；
- *   2. `pw_close()` 必须走 ui_ba_close()（异步删）—— 它是在键盘的事件回调里调的，
- *      同步删会在事件派发器还在遍历这棵子树时把它删掉 → hard fault。
- */
+/* Wi-Fi 扫描、连接和已保存网络管理。 */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -27,7 +15,7 @@
 #include "as_radio.h"
 #include "as_widgets.h"
 
-/* ================================================================== Wi-Fi */
+/* Wi-Fi */
 
 static lv_obj_t *s_wifi_status;
 static lv_obj_t *s_wifi_list;
@@ -69,7 +57,7 @@ static lv_obj_t *s_pw_ta;
 /*
  * 浮层要连的 SSID 自带一份。
  *
- * ★ 不能沿用列表行里那个 ssid_copy：wifi_tick 每 500 ms 跑一次，只要 AP 数量/
+ * 不能沿用列表行里那个 ssid_copy：wifi_tick 每 500 ms 跑一次，只要 AP 数量/
  *   连接状态/已保存数量有变就 wifi_rebuild_list() → lv_obj_clean() 把整列删掉，
  *   行上挂的 ssid_copy 会在 LV_EVENT_DELETE 里被 free。而 on_pw_ready 是通过
  *   键盘的 event user_data 拿到那个指针的 —— 用户正在输密码时列表一刷新，
@@ -82,7 +70,7 @@ static void pw_close(void)
 {
     if (s_pw_overlay) {
         /*
-         * 关键：这个函数是在**键盘的事件回调**里被调的，而键盘正是这个浮层的
+         * 关键：这个函数是在键盘的事件回调里被调的，而键盘正是这个浮层的
          * 子对象。同步 lv_obj_delete 会在事件派发器还在遍历这棵子树时把它删掉
          * → hard fault（工程规范 F4 的经典坑）。必须异步删。
          * ui_ba_close() → ui_popup_out() 内部就是 lv_obj_delete_async()，
@@ -136,14 +124,7 @@ static void wifi_open_pw(const char *ssid)
     /* 自己存一份 SSID（原因见 s_pw_ssid 的注释）：后面 tip 与 READY 回调都用它 */
     snprintf(s_pw_ssid, sizeof(s_pw_ssid), "%s", ssid);
 
-    /*
-     * ★ 浮层挂在**当前页面 screen** 上（ui_ba_open_in 的第一个参数），不是
-     *   lv_layer_top()：设置页是可以被 pop 掉的，挂在 layer_top 上的浮层会跟着
-     *   用户跑到别的页面去，而它的回调还指着本页的状态。
-     * 卡片贴屏幕最上方（状态栏下面），键盘占满卡片下方的剩余空间 ——
-     * 以前键盘固定 52% 高、贴底，卡片一高就把"连接/取消"按钮压在键盘下面，
-     * 点不到按钮（2026-12 用户报）。
-     */
+    /* 浮层挂到当前页面，随页面一起销毁。 */
     lv_obj_t *scr = lv_screen_active();
     s_pw_dlg = ui_ba_open_in(scr, "连接 Wi-Fi", 64, LV_ALIGN_TOP_MID,
                              UI_STATUSBAR_H + UI_PX_H(4));
@@ -152,7 +133,7 @@ static void wifi_open_pw(const char *ssid)
     ui_ba_on_close(&s_pw_dlg, [](void *user) { (void)user; pw_close(); }, NULL);
 
     /*
-     * 浮层改成**纵向 flex 布局**：卡片（LV_SIZE_CONTENT）在上、键盘用 flex_grow
+     * 浮层改成纵向 flex 布局：卡片（LV_SIZE_CONTENT）在上、键盘用 flex_grow
      * 占满卡片下方的剩余高度。
      *
      * 为什么不手工量卡片高度再摆键盘：卡片高度是运行期算出来的，在点击事件里
@@ -295,7 +276,7 @@ static void wifi_tick(lv_timer_t *t)
     case WIFI_ST_SCANNING:   snprintf(buf, sizeof(buf), "扫描中…"); break;
     case WIFI_ST_CONNECTING: snprintf(buf, sizeof(buf), "正在连接 %s …", wifi_service_conn_ssid()); break;
     case WIFI_ST_CONNECTED:
-        /* 扫描期间**保持"已连接"**：扫描不会断开链路（见 wifi_service_scan_start），
+        /* 扫描期间保持"已连接"：扫描不会断开链路（见 wifi_service_scan_start），
          * 顺带把"扫描中"标出来，避免看起来像被扫断了 */
         snprintf(buf, sizeof(buf), "已连接 %s · %s · %d dBm%s",
                  wifi_service_conn_ssid(), wifi_service_ip(), wifi_service_rssi(),
@@ -347,7 +328,7 @@ lv_obj_t *page_wifi(void)
     lv_obj_t *body = as_page_shell(scr, "Wi-Fi", "扫描", on_wifi_scan);
 
     /*
-     * 顶部放**同一个**总开关（sub 传 NULL：已经在子页里，这行只负责开关）。
+     * 顶部放同一个总开关（sub 传 NULL：已经在子页里，这行只负责开关）。
      * 它就是设置主页那一行的另一个实例，由 as_radio_sw_sync()（原 radio_sw_sync()）对齐 ——
      * 在这一页关掉 Wi-Fi，返回主页那个开关立刻也是关的。
      */

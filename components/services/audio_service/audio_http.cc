@@ -1,29 +1,4 @@
-/*
- * audio_http.cc —— 在线播放的传输层（自研，替代 GMF 的 esp_gmf_io_http）
- *
- * 为什么必须自研：espaudiocore 只提供"ringbuf 输入"这一种流式入口，
- * HTTP/TLS、Range 续传、断线重连、进度、下载速率它一概不管
- * （见 libs/espaudiocore/API.md 的能力表）。而工程原来的这些能力全部来自
- * `esp_gmf_io_http`，换库后必须在这里补齐。
- *
- * 数据通路：
- *
- *   HTTP(S) ── esp_http_client_read ──> 压缩 ringbuf（4 MB，PSRAM）
- *                                          └─ espaudiocore_begin_stream_rb() 解码
- *
- * 关键设计：
- *   1. **读满就停**：ringbuf 满了就阻塞在 xRingbufferSend 上，等于自动"预读满即停读
- *      网络"（与 GMF 的 4 MB 环一致），一首 3~4 MB 的歌基本一口气拉完。
- *   2. **断线续传**：读到错误就带 `Range: bytes=<已下载>-` 重连，连续失败
- *      AUDIO_HTTP_MAX_RETRY 次才上报 AUDIO_EVT_ERROR（app 层据此重刷过期的签名地址）。
- *   3. **Range 重开**：seek 走 stop + start(from_byte)，服务端返回 206 时
- *      `总长 = from_byte + Content-Length`；返回 200（不支持 Range）时本地丢弃
- *      from_byte 字节（慢，但功能是对的，与 GMF 的 `skip_bytes` 兜底等价）。
- *   4. **格式嗅探**：ringbuf 输入不能回退探测，所以先按 URL 扩展名猜，
- *      猜不出就在建连后读头 2 KB 嗅探魔数，并把这两 KB 原样喂进 ringbuf。
- *      Vorbis/Opus/M4A 需要可 seek 的源，**不能**流式解码 → streamable() 返回 false，
- *      由上层改走"先下载到 SD 再当本地文件播"。
- */
+/* HTTP 下载任务为解码器提供顺序流，seek 时按 Range 重连。 */
 #include "audio_internal.h"
 
 #include <stdio.h>
@@ -66,8 +41,8 @@ static volatile bool    s_run;          /**< 馈送任务是否应当继续 */
 static volatile bool    s_ready;        /**< 连接已建立 + 嗅探完成 */
 static volatile bool    s_eof;          /**< 本次连接已读到正常结尾 */
 /*
- * ⚠ 这两个计数器是**跨任务**读的（馈送任务写、UI/LVGL 任务读进度）。
- * 故意用 **32 位**：RV32 上 64 位读不是原子的，撕裂读会让进度百分比跳成垃圾值
+ * 这两个计数器是跨任务读的（馈送任务写、UI/LVGL 任务读进度）。
+ * 故意用 32 位：RV32 上 64 位读不是原子的，撕裂读会让进度百分比跳成垃圾值
  * （音频文件不可能超过 4 GB，32 位足够）。
  */
 static volatile uint32_t s_downloaded;
@@ -80,9 +55,7 @@ static uint64_t s_speed_bytes;
 static uint32_t s_speed_ms;
 static uint32_t s_speed_kbps;
 
-/* ===========================================================================
- * 小工具
- * =========================================================================*/
+/* 小工具 */
 
 static void ring_drain(void)
 {
@@ -202,9 +175,7 @@ static bool ring_put(const uint8_t *data, size_t len)
     return true;
 }
 
-/* ===========================================================================
- * 连接与读取
- * =========================================================================*/
+/* 连接与读取 */
 
 /** 建立连接；from_byte > 0 时带 Range */
 static esp_err_t http_open(esp_http_client_handle_t *out, uint64_t from_byte, int64_t *body_len)
@@ -236,7 +207,7 @@ static esp_err_t http_open(esp_http_client_handle_t *out, uint64_t from_byte, in
     const int status = esp_http_client_get_status_code(cli);
 
     if (status == 206) {
-        /* 部分内容：Content-Length 是**剩余**长度，整首总长要加回起点 */
+        /* 部分内容：Content-Length 是剩余长度，整首总长要加回起点 */
         *body_len = len;
         s_total = (uint32_t)(from_byte + (len > 0 ? (uint64_t)len : 0));
         ESP_LOGI(TAG, "HTTP 206 from %llu, remaining %lld (total %llu)",
@@ -280,7 +251,7 @@ static esp_err_t http_open(esp_http_client_handle_t *out, uint64_t from_byte, in
 
 static void feed_exit(void)
 {
-    /* ⚠ 必须先清 s_task 再删自己：否则 audio_http_stop() 会拿着已失效的句柄
+    /* 必须先清 s_task 再删自己：否则 audio_http_stop() 会拿着已失效的句柄
      * 去 vTaskDelete()（那是 use-after-free，现场表现是随机的 LoadProhibited） */
     s_task = NULL;
     s_run = false;
@@ -314,21 +285,7 @@ static void feed_task(void *arg)
     s_downloaded = (uint32_t)from_byte;
     s_eof = false;
 
-    /*
-     * ---- 起播前预读（**任何连接都要做**，包括 seek 重开的）----
-     *
-     * ★ 为什么必须（2026-10 真机定位）：MP3 解码器 open() 里是两步 ——
-     *     fill_valid_frame()  找同步字（可能是帧数据里的**假同步**）
-     *     decode_frame()      真正校验这一帧
-     *   而 open() 对 decode_frame() 的失败**没有重试**，直接返回 PARSE
-     *   （`begin_stream_rb failed: ESP_ERR_INVALID_RESPONSE (dec_err=-2)`）。
-     *   所以"解码器打开时手里数据太少、凑不出一个完整帧"= 这首歌起不来。
-     *   实测：首次连接预读过 2 KB 能起（320 kbps 一帧 1441 B 刚好塞得下），
-     *   而 seek 重开的连接当时**没有预读**，只剩几百字节 → 必然失败。
-     *
-     * 嗅探仍然只在**首次**连接做：seek 重开的连接是从歌中间开始的，
-     * 那几 KB 里没有容器头，嗅出来的只能是垃圾（会把已定好的格式改坏）。
-     */
+    /* 每次建连和 seek 重连都要预读，保证 MP3 解码器能找到并验证首帧。 */
     {
         size_t got = 0;
         bool sniffed = (from_byte != 0);   /* 非首次连接 = 不需要嗅探，直接算已完成 */
@@ -437,9 +394,7 @@ static void feed_task(void *arg)
     feed_exit();
 }
 
-/* ===========================================================================
- * 对外（组件内部）接口
- * =========================================================================*/
+/* 对外（组件内部）接口 */
 
 esp_err_t audio_http_prepare(const char *url)
 {
@@ -517,13 +472,7 @@ esp_err_t audio_http_start(uint64_t from_byte)
     s_eof = false;
     ring_drain();
 
-    /*
-     * 馈送任务：core 0、优先级 5（**低于**解码任务的 6 —— 下载不能饿着解码）。
-     * 栈 8 KB 且**放 PSRAM**：TLS 握手 + esp_http_client 的栈需求不小，而内部 RAM
-     * 要留给射频（main.cc 有 RADIO_MIN_INTERNAL 检查）；GMF 时代的 io_http 也是
-     * `stack_in_ext = true`，这条路在本板已经验证过。
-     * （`CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y` 才能用 WithCaps 版本。）
-     */
+    /* 下载任务优先级低于解码任务，避免抢占解码时间。 */
     if (xTaskCreatePinnedToCoreWithCaps(feed_task, "audio_http", 8192,
                                         (void *)(uintptr_t)from_byte, 5, &s_task, 0,
                                         MALLOC_CAP_SPIRAM) != pdPASS) {
@@ -559,19 +508,7 @@ void audio_http_stop(void)
         vTaskDelay(pdMS_TO_TICKS(10));
     }
     if (s_task) {
-        /*
-         * 走到这里说明任务连 2 秒都没退 —— 它多半正阻塞在 socket 读里
-         * （网络卡住，esp_http_client_read 的超时是 8 s）。
-         *
-         * ⚠ 强制删除是**不得已**：任务若正持着 lwip/mbedtls 内部的锁被删掉，
-         * 那把锁就永远不还，网络栈会僵住。所以：
-         *   1) 等待时间给足（见上面的循环：2 s，覆盖"ringbuf 满 → 200 ms 超时退出"
-         *      与"socket 读被 8 s 超时打断"之间的绝大多数情况）；
-         *   2) 真删的时候把日志打醒，事后排查能看见；
-         *   3) 删之前先 s_run=false，任务即使被删也不会再主动用 s_ring/s_task。
-         * 想彻底避免就得把 socket 读改成带超时的非阻塞轮询（esp_http_client 没有
-         * 提供），那是另一个量级的改动，先按现状 + 醒目日志。
-         */
+        /* 强删阻塞中的任务可能遗留网络栈锁，仅在等待退出超时后兜底。 */
         ESP_LOGW(TAG, "feed task did not exit in 2s, force delete (socket 可能未关闭)");
         vTaskDeleteWithCaps(s_task);
         s_task = NULL;
@@ -609,14 +546,7 @@ uint64_t audio_http_downloaded(void)
     return s_downloaded;
 }
 
-/*
- * 环形缓冲里**还没被解码器取走**的字节数。
- *
- * 用途（见 audio_engine 的 measured_stream_bps）：算"这段流的真实码率"必须用
- * **解码器已经吃掉的字节**，而不是"网络已经下到的字节" —— 下载前沿会跑在播放前面
- * （4 MB 缓冲经常能把整首歌装下），拿下载量除以已播时长得到的是"越来越小的假码率"，
- * 于是总时长会**一边播一边往上爬**（2026-10 用户报"在线总时长不对"就是这个）。
- */
+/* 未消费的缓冲字节数，用于从下载量中扣除预读。 */
 uint64_t audio_http_ring_filled(void)
 {
     if (!s_ring) {

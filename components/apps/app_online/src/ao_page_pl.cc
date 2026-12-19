@@ -1,18 +1,4 @@
-/*
- * ao_page_pl.cc —— 第 1 页「我添加的歌单」（列表 + 歌单详情 + 长按菜单）
- *
- * 版式见 ao_view.h（列表 / 详情两种），这里只负责"填什么内容"：
- *   列表：online_playlist_count() 个歌单 → ao_style_playlist_row()
- *   详情：ao_queue_songs() 里的歌 → ao_style_song_row()，左卡片显示歌单名 + 首曲封面
- *
- * ★★ 长按菜单的两条机制**绝不能简化**（见 docs/refactor/04_app_online.md R5/R6）：
- *   1) 点行进详情挂的是 **LV_EVENT_SHORT_CLICKED**，不是 CLICKED ——
- *      LVGL 松手时无条件补发 CLICKED，用 CLICKED 的话"长按既弹菜单又进歌单页"；
- *   2) 长按回调**只记录目标 + lv_async_call**，菜单本体等手指抬起来再建。
- *
- * ★ 返回：详情模式不再自己画"‹ 返回"行 —— 全局返回钮经 ui_back_button_set_handler()
- *   接管（见 app_online.cc 的 online_back_handler），按返回先回列表。
- */
+/* 在线歌单列表和分页加载。 */
 #include "lvgl.h"
 
 #include "app_music.h"
@@ -69,15 +55,11 @@ static void pl_reload_clicked(lv_event_t *e)
     ao_work_submit(OREQ_LOAD, id);
 }
 
-/*
- * 长按菜单的遮罩与"关闭"（完整定义在下面，这里先给声明：上面这个点击处理要用）
- */
+/* 长按菜单的遮罩与"关闭"（完整定义在下面，这里先给声明：上面这个点击处理要用） */
 static lv_obj_t *s_menu;
 void ao_pl_menu_close(void);
 
-/*
- * 打开歌单详情（SHORT_CLICKED，理由见文件头）。
- */
+/* 打开歌单详情（SHORT_CLICKED，理由见文件头）。 */
 static void pl_row_clicked(lv_event_t *e)
 {
     /* 兜底：菜单开着的时候不允许换页（正常路径下遮罩会把点击吃掉） */
@@ -195,7 +177,7 @@ static void pl_menu_btn(lv_event_t *e)
         return;
     }
 
-    /* ★ 删除是不可逆的（歌单要从服务器重新抓才有）：先弹二次确认 */
+    /* 删除是不可逆的（歌单要从服务器重新抓才有）：先弹二次确认 */
     s_del_idx = idx;
     snprintf(s_del_id, sizeof(s_del_id), "%s", id_copy);
     ui_ba_confirm_ex("删 除 歌 单", "确认删除这个歌单吗？\n删除后需要重新添加才能找回。",
@@ -203,7 +185,7 @@ static void pl_menu_btn(lv_event_t *e)
 }
 
 /*
- * 长按歌单行：**只记录目标并排一个异步调用**，菜单本体等手指抬起来再建。
+ * 长按歌单行：只记录目标并排一个异步调用，菜单本体等手指抬起来再建。
  * （原因见文件头第 2 条：按压期间建出来的全屏遮罩会被同一次松手关掉。）
  */
 static void pl_row_long_pressed(lv_event_t *e)
@@ -255,7 +237,7 @@ static void pl_menu_panel_clicked(lv_event_t *e)
 /* 真正建菜单（只在手指离开屏幕后被调用） */
 static void pl_menu_build(int idx)
 {
-    /* ★ 防泄漏：菜单已经在了就直接返回（否则留下孤儿遮罩 = 界面卡死） */
+    /* 防泄漏：菜单已经在了就直接返回（否则留下孤儿遮罩 = 界面卡死） */
     if (s_menu) {
         return;
     }
@@ -283,7 +265,7 @@ void ao_pl_rebuild(void)
     }
     lv_obj_clean(list);
 
-    /* ---------------- 详情：某个歌单的歌曲列表 ---------------- */
+    /* 详情：某个歌单的歌曲列表 */
     if (ao_pl_detail()) {
         const int sel = ao_pl_sel();
         const char *id = (sel >= 0) ? online_playlist_id((size_t)sel) : NULL;
@@ -338,7 +320,7 @@ void ao_pl_rebuild(void)
         return;
     }
 
-    /* ---------------- 列表：所有"我添加的歌单" ---------------- */
+    /* 列表：所有"我添加的歌单" */
     ao_pages_sync_detail(1, false);
     const size_t n = online_playlist_count();
     char hint[96];

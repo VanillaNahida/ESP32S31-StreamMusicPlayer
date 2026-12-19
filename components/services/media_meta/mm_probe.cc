@@ -1,16 +1,4 @@
-/*
- * mm_probe.cc —— 容器参数探测：MP3 帧头 / FLAC / WAV / ADTS-AAC + 魔数分派
- *
- * 从 media_meta.cc 拆出（拆分蓝图 docs/refactor/05_media_meta.md §6.2）：
- * 原 346–362（MP3 数据偏移）、780–1317 行。**纯搬迁**，注释随函数一起搬 ——
- * 其中 probe_flac() 里"改偏移必须配真 fseek"那段是两个 FLAC 把偏移算到
- * 94 MB / 138 MB 之后留下的现场记录（蓝图 R1），一个字都不能省。
- *
- * ⚠ FLAC 探测**按块长度跳、绝不逐字节扫**：内嵌封面（PICTURE 块）动辄几 MB，
- *   逐字节扫又慢又正是 ESP 那个解析器刷 `Not found frame in max frame size` 的来源。
- *
- * 纯解析部分（mm_mp3_parse_header / mm_probe_fill_bitrate）无 IO，可 host 单测。
- */
+/* 按容器探测音频格式、码率和时长。 */
 #include "internal/mm_container.h"
 #include "internal/mm_mem.h"
 
@@ -45,7 +33,7 @@ size_t mm_audio_data_offset(const char *audio_path)
 
 /* ================================================================== MP3 帧头探测
  *
- * 目标：在 GMF 只报 "48000 Hz 2ch 16bit **0 bps**" 的情况下，自己把码率/时长
+ * 目标：在 GMF 只报 "48000 Hz 2ch 16bit 0 bps" 的情况下，自己把码率/时长
  * 补出来，否则：
  *   - 总时长 = 文件大小 × 8 / 码率 算不出来 → 进度条永远 0、时间显示 --:--
  *   - 拖动定位没有"毫秒 → 字节"的换算系数
@@ -53,7 +41,7 @@ size_t mm_audio_data_offset(const char *audio_path)
  * 做法：跳过 ID3v2，扫第一个合法 MPEG 音频帧头（并用"下一帧也应落在
  * frame_size 之后"复核，避免把随机数据当帧头），然后：
  *   - 无 Xing/Info：用帧头码率（CBR 文件即真实码率）
- *   - 有 Xing/Info：用帧数 × 每帧样本数 / 采样率 算**准确时长**，再用
+ *   - 有 Xing/Info：用帧数 × 每帧样本数 / 采样率 算准确时长，再用
  *     音频字节数 / 时长 得平均码率（VBR 文件也准）
  */
 
@@ -229,22 +217,7 @@ esp_err_t mm_probe_mp3(const char *audio_path, audio_probe_t *out)
     return ESP_OK;
 }
 
-/* ================================================================== 通用探测
- *
- * 需求（2026-10 用户报"部分音频文件播放卡顿、无法拖动、总时长无法显示"）：
- * 以前只有 media_meta_probe_mp3()，**只认 .mp3** —— 于是 FLAC / WAV / AAC 这些
- * 本地文件拿不到时长与平均码率：
- *   - GMF 的 MUSIC_INFO 对这些文件报 `0 bps, 0 ms`（真机日志：
- *     `audio_svc: music info: 48000 Hz 2ch 16bit 0 bps, 0 ms`）；
- *   - 没有时长 → 界面上总时长一直是 `--:--`、进度条不动；
- *   - 没有码率 → seek 的"时间→字节"算不出来 → 拖动直接报"定位失败：码率未知"。
- *
- * 这里按**魔数**（不是扩展名：用户的文件扩展名经常撒谎）分派，只读头部若干字节，
- * 同步小 IO，别在 LVGL 任务里调（调用方 audio_service 在播放器事件里调）。
- *
- * ⚠ 走"按块长度跳"而不是"逐字节扫"：FLAC 的内嵌封面（PICTURE 块）动辄几百 KB~几 MB，
- *   逐字节扫既慢又正是 ESP 那个解析器在真机上刷 `Not found frame in max frame size` 的原因。
- */
+/* 按容器探测音频参数，供时长显示和 seek 使用。 */
 
 /* 码率兜底：容器里没有"码率"字段时（FLAC/WAV…）用 音频字节数 × 8 ÷ 时长 当平均码率。
  * 这正是 seek 需要的那个"平均"值（VBR 也成立）。 */
@@ -256,20 +229,20 @@ void mm_probe_fill_bitrate(uint32_t audio_bytes, audio_probe_t *out)
 }
 
 /*
- * FLAC：`fLaC` 之后是一串元数据块，**规范要求 STREAMINFO（类型 0）必须是第一块**。
+ * FLAC：`fLaC` 之后是一串元数据块，规范要求 STREAMINFO（类型 0）必须是第一块。
  * 块头 4 字节：[1B: last<<7 | type][3B 大端: 数据长度]，数据紧跟其后。
  * STREAMINFO 34 字节（大端）：
  *   [0..1] 最小块 [2..3] 最大块 [4..6] 最小帧 [7..9] 最大帧
- *   [10..17] 20bit 采样率 | 3bit(声道-1) | 5bit(位深-1) | **36bit 总采样数**
+ *   [10..17] 20bit 采样率 | 3bit(声道-1) | 5bit(位深-1) | 36bit 总采样数
  * 拿到总采样数就能算准时长；FLAC 没有码率字段，按文件大小估（见 mm_probe_fill_bitrate）。
- * 音频起始偏移 = 元数据链走完的位置（**不去读封面**，只按长度跳过）。
+ * 音频起始偏移 = 元数据链走完的位置（不去读封面，只按长度跳过）。
  */
 /*
  * FLAC 元数据块链的"留证"（2026-10）：见 probe_flac 里 data_off 算飞时的告警。
  * 真机上两个 FLAC 的偏移分别飞到 94 MB / 138 MB（文件只有 38 / 36 MB），
  * 需要知道是哪一块的长度字段异常，才能判断是文件本身不标准还是我们解析错了。
  *
- * ⚠ 拆分时**保持原样**（没有收进 probe_flac 的局部结构）：蓝图 R5 建议收进去，
+ * 拆分时保持原样（没有收进 probe_flac 的局部结构）：蓝图 R5 建议收进去，
  *   但它们只用于诊断日志，改了就是行为变化；这里只做纯搬迁。
  */
 #define FLAC_BLK_KEEP 16
@@ -331,19 +304,7 @@ static esp_err_t probe_flac(FILE *f, long file_size, audio_probe_t *out)
             }
             /* 音频数据的起点 = 当前位置（STREAMINFO 之后继续走完剩余块） */
             long data_off = ftell(f);
-            /*
-             * ★ 走完剩余的元数据块，得到音频数据的起始偏移。
-             *
-             * ⚠⚠ 这里踩过一个坑（2026-10，靠用户给的文件离线解剖才定位到）：
-             *   原来"跳过一个块"只做了 data_off += nlen，**没有真的 fseek** ——
-             *   于是下一轮的 fread(nb,1,4,f) 是从**上一块的数据中间**读的，
-             *   读到的"长度"是垃圾 → 偏移越滚越大（真机飞到 94 MB / 138 MB，
-             *   而文件只有 38 MB），码率只能靠兜底估算。
-             *   那个文件的真实结构是：STREAMINFO(34) → VORBIS_COMMENT(111) →
-             *   PICTURE(423169) → PADDING(4096) → 音频在 427430 处，块链完全标准
-             *   —— 是**我们**读错了，不是文件不正常。
-             *   所以每一步都必须"改偏移 + 真的移文件位置"，两者缺一不可。
-             */
+            /* 跳过 FLAC 元数据块时同步移动文件指针和数据偏移。 */
             const int blk_cap = (int)(sizeof(s_flac_blk) / sizeof(s_flac_blk[0]));
             s_flac_blk_seen = 0;
             uint32_t rest = len - (uint32_t)sizeof(si);   /* STREAMINFO 里已经读掉的部分之外 */
@@ -374,7 +335,7 @@ static esp_err_t probe_flac(FILE *f, long file_size, audio_probe_t *out)
                              (unsigned)(nb[0] & 0x7F), (unsigned long)nlen, file_size);
                     break;
                 }
-                /* ★ 真的把文件位置移过去（这一步以前漏了，就是上面那个坑） */
+                /* 真的把文件位置移过去（这一步以前漏了，就是上面那个坑） */
                 if (nlen > 0 && fseek(f, (long)nlen, SEEK_CUR) != 0) {
                     break;
                 }
@@ -385,9 +346,9 @@ static esp_err_t probe_flac(FILE *f, long file_size, audio_probe_t *out)
             }
             /*
              * 音频字节数：优先用"走完元数据块之后的位置"。
-             * ⚠ 真机踩过：这个位置偶尔会算飞（异常元数据块链），于是
+             * 真机踩过：这个位置偶尔会算飞（异常元数据块链），于是
              *   `file_size - data_off` 不合法 → 码率一直是 0 → 这些 FLAC
-             *   **拖不动进度条**（报"定位失败：码率未知"），日志里是
+             *   拖不动进度条（报"定位失败：码率未知"），日志里是
              *   `media_meta: audio probe: 0 bps, 194931 ms, ...`。
              *   所以这里加兜底 + 一行诊断，别再让"算不出来"悄悄变成 0。
              */
@@ -397,7 +358,7 @@ static esp_err_t probe_flac(FILE *f, long file_size, audio_probe_t *out)
             } else {
                 audio_bytes = (uint32_t)(file_size - (long)sizeof(si) - 8);   /* fLaC + 块头 */
                 /*
-                 * ⚠ 把**块链本身**打出来：真机上这两个 FLAC 的数据偏移分别算到 94 MB /
+                 * 把块链本身打出来：真机上这两个 FLAC 的数据偏移分别算到 94 MB /
                  *   138 MB，而文件只有 38 MB / 36 MB —— 说明某个块的"长度"字段被读成了
                  *   巨大的值（或块结构与常规不同）。同一个异常结构极可能就是 ESP 解析器
                  *   一直刷 `Not found frame in max frame size N` 的原因，所以这里要把
@@ -488,7 +449,7 @@ static esp_err_t probe_wav(FILE *f, long file_size, audio_probe_t *out)
 
 /*
  * ADTS 封装的 AAC（.aac / 部分 .m4a 的裸流）：头 7 字节里带
- *   profile / 采样率索引 / 声道 / **帧长度(13bit)** / 每帧 1024 采样。
+ *   profile / 采样率索引 / 声道 / 帧长度(13bit) / 每帧 1024 采样。
  * 头信息足够算出"每帧字节数 ÷ 每帧时长"= 平均码率；时长用文件大小估
  * （AAC 没有全局头，逐帧扫太慢也不值得 —— 拖动定位要的是平均码率）。
  */

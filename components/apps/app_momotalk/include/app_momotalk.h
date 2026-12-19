@@ -1,6 +1,4 @@
-/*
- * app_momotalk.h —— MomoTalk 聊天 APP（测试用 echo 对话）
- */
+/* app_momotalk.h —— MomoTalk 聊天 APP（测试用 echo 对话） */
 #pragma once
 
 #ifdef __cplusplus

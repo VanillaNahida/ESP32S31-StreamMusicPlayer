@@ -1,12 +1,4 @@
-/*
- * bsp_audio.cc —— ES8389 DAC 通路 + NS4150B 功放使能
- *
- * 寄存器序列（含 TDM 格式、无 MCLK 配置）全部由 esp_board_manager 的
- * audio_dac 设备通过 esp_codec_dev 完成，本文件不写寄存器。
- *
- * 板上只有左右扬声器（无 3.5 mm 座）；蓝牙输出走片内经典蓝牙 A2DP，
- * 由 services/bt_manager 负责，切到蓝牙时必须把 PA 拉低避免双出声。
- */
+/* ES8389 DAC 通路 + NS4150B 功放使能 */
 #include "bsp.h"
 #include "bsp_internal.h"
 

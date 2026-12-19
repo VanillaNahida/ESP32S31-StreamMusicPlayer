@@ -50,9 +50,7 @@ function Save-Png32([System.Drawing.Bitmap]$bmp, [string]$path) {
     $bmp.Dispose()
 }
 
-# ---------------------------------------------------------------- 1) 头像
-# assets/default.png 实为 JPEG（404x456）：先居中裁成正方形（避免被拉扁），
-# 再用高质量插值缩到 192x192，之后由 gen_icon.py 缩到显示尺寸。
+# 头像先居中裁成正方形，避免拉伸。
 $srcPath = Join-Path $Root 'assets\Seia.png'
 $src = [System.Drawing.Image]::FromFile($srcPath)
 Write-Host ("头像源 : default.png  {0}x{1}（魔数其实是 JPEG）" -f $src.Width, $src.Height)
@@ -68,8 +66,7 @@ $g.Dispose()
 $src.Dispose()
 Save-Png32 $tmp (Join-Path $outDir 'momotalk_avatar.png')
 
-# ---------------------------------------------------------------- 2) 标题栏左侧图标
-# assets/MomoIcon.png 实为 ICO（64x64 32bpp）：Icon.ToBitmap() 取出位图。
+# MomoIcon.png 实际为 ICO 格式。
 $icoPath = Join-Path $Root 'assets\MomoIcon.png'
 $ico = New-Object System.Drawing.Icon($icoPath)
 Write-Host ("图标源 : MomoIcon.png  {0}x{1}（魔数其实是 ICO）" -f $ico.Width, $ico.Height)
@@ -77,11 +74,7 @@ $bmp = $ico.ToBitmap()
 $ico.Dispose()
 Save-Png32 $bmp (Join-Path $outDir 'momotalk_icon.png')
 
-# ---------------------------------------------------------------- 3) 右上角 ✕
-# 照 MomoTalk.html 里那段内联 SVG 画：
-#   viewBox 0 0 24 24, stroke=currentColor(白), stroke-width 2.5,
-#   stroke-linecap round, 路径 M6 18L18 6 M6 6l12 12
-# 放大 4 倍（96x96）再交给 gen_icon.py 缩小，缩放时自带抗锯齿，比直接画 32px 干净。
+# 按原始 SVG 的坐标绘制关闭按钮。
 $N = 96
 $s = $N / 24.0
 $bmp = New-Object System.Drawing.Bitmap($N, $N, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)

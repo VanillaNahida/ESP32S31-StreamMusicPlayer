@@ -1,6 +1,4 @@
-/*
- * ao_provider.cc —— 音源选择的实现（只有一份 static 状态 + 几组文案）
- */
+/* ao_provider.cc —— 音源选择的实现（只有一份 static 状态 + 几组文案） */
 #include "ao_provider.h"
 
 #include <stddef.h>

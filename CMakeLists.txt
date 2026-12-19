@@ -2,13 +2,7 @@
 # 目标芯片 ESP32-S31（ESP-IDF 6.1 preview target），UI 基于 LVGL 9.5
 cmake_minimum_required(VERSION 3.16)
 
-# ---------------------------------------------------------------------------
-# 自研拼音输入法 lvgl_pinyin_ime
-#   - 组件本身在 main/idf_component.yml 里以 override_path 引入（见开发指南 3.2）
-#   - 但它 REQUIRES 的 libgooglepinyin 是 vendored 引擎，必须用 EXTRA_COMPONENT_DIRS
-#     显式注册（组件不递归搜索子目录）
-#   可用 -DLVGL_PINYIN_IME_DIR=... 覆盖默认位置
-# ---------------------------------------------------------------------------
+# 显式注册输入法子目录中的 libgooglepinyin，路径可用 LVGL_PINYIN_IME_DIR 覆盖。
 set(LVGL_PINYIN_IME_DIR "${CMAKE_CURRENT_LIST_DIR}/../lvgl_pinyin_ime"
     CACHE PATH "Path to the lvgl_pinyin_ime repository")
 

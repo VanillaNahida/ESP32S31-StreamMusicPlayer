@@ -1,10 +1,4 @@
-/*
- * mm_cover.h —— 封面提取编排 + 独立图文件 / 内存缓冲入口
- *
- * 实现见 mm_cover.cc。像素缓冲的所有权契约与拆分前完全一致：
- * 成功时 *pixels 由 mm_image.cc 用 **jpeg_calloc_align** 分配（16 字节对齐），
- * 调用方必须用 mm_cover_free()（内部 jpeg_free_align）释放 —— 换分配器就是堆损坏。
- */
+/* 封面提取编排 + 独立图文件 / 内存缓冲入口 */
 #pragma once
 
 #include <stdbool.h>

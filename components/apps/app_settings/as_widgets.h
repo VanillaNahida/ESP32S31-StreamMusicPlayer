@@ -1,13 +1,4 @@
-/*
- * as_widgets.h —— 设置页通用控件工厂（原 app_settings.cc 58–246 行的"公共部件"）
- *
- * 这里只有"造控件"和"管行的回调参数"两类东西，不含任何业务状态：
- *   - make_screen / make_page_shell / make_row / make_flat_btn：搭页面的积木；
- *   - row_user_dup / row_user_free：行回调参数的**稳定副本**（见下面的长注释）；
- *   - label_set_if_changed：500 ms 常驻刷新的堆抖动防护。
- *
- * ⚠ 这些函数的实现是**逐字搬迁**，行为必须与拆分前一致。
- */
+/* 设置页通用控件工厂（原 app_settings.cc 58–246 行的"公共部件"） */
 #pragma once
 
 #include <stdint.h>
@@ -20,7 +11,7 @@ extern "C" {
 
 /*
  * 无样式 screen（背景色 + 页面内边距 + 顶部给状态栏让位）。
- * ⚠ pad_all 在前、pad_top 在后：否则状态栏那 32px 会被 pad_all 覆盖掉。
+ * pad_all 在前、pad_top 在后：否则状态栏那 32px 会被 pad_all 覆盖掉。
  */
 lv_obj_t *as_make_screen(void);
 
@@ -33,7 +24,7 @@ lv_obj_t *as_make_row(lv_obj_t *parent, const char *sym, uint32_t accent,
                       const char *text, lv_obj_t **value_out);
 
 /*
- * 行回调参数的**稳定副本**：拷贝挂在控件上（控件 DELETE 时自动 free）。
+ * 行回调参数的稳定副本：拷贝挂在控件上（控件 DELETE 时自动 free）。
  * 为什么必须拷一份、以及"直接用外部 user_data"与"自己拷一份"的取舍，
  * 见 as_widgets.cc 里 as_row_user_free 上方的长注释（原 app_settings.cc 205–213）。
  */

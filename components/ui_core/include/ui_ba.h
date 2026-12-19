@@ -1,29 +1,4 @@
-/*
- * ui_ba.h —— 碧蓝档案（Blue Archive）风格弹窗工具箱
- *
- * 视觉参照 assets/blue_archive_ui_replica.html：
- *
- *   ┌────────────────────────────────────────────┐ ← 白色圆角卡片 + 投影
- *   │ ╲ 浅蓝几何装饰（左上/右下，随圆角裁掉）   ✕ │
- *   │              通 知                          │
- *   │           ▬▬▬▬（黄色下划线）                │
- *   │            是否删除这条记录？                │
- *   │                                             │
- *   │      ╱▔▔▔▔▔▔╲        ╱▔▔▔▔▔▔╲              │
- *   │      ╲▁▁▁▁▁▁╱        ╲▁▁▁▁▁▁╱              │
- *   │        Esc              Enter               │
- *   └────────────────────────────────────────────┘
- *
- * 用它的三类入口：
- *   1. ui_ba_open()      —— 自己搭内容（输入框 / 二维码 / 菜单…）；
- *   2. ui_ba_confirm()   —— 一句话二次确认（取消 / 确认）；
- *   3. ui_ba_close()     —— 带"下滑缩小"退场动画地关掉。
- *
- * 纪律（和项目其它弹层一致，别破坏）：
- *   - 一律在 **CLICKED** 回调里打开，不要在 PRESSED/LONG_PRESSED 里建（见 AGENTS 14.6）；
- *   - 关闭走 ui_ba_close()，**不要**自己 lv_obj_delete()，否则没有退场动画，
- *     而且会绕过 ui_popup_out() 的收尾（它负责动画结束后删遮罩）。
- */
+/* 公共界面样式和交互控件。 */
 #pragma once
 
 #include <stdbool.h>
@@ -34,7 +9,7 @@
 extern "C" {
 #endif
 
-/* ------------------------------------------------------------------ 配色 */
+/* 配色 */
 
 #define BA_CARD          0xFFFFFF   /* 卡片底 */
 #define BA_TEXT          0x1E293B   /* 标题 / 正文（slate-800） */
@@ -54,7 +29,7 @@ extern "C" {
 #define BA_DANGER        0xE5484D   /* 危险动作（删除） */
 #define BA_SCRIM         0x020617   /* 遮罩（slate-950） */
 
-/* ------------------------------------------------------------------ 对话框 */
+/* 对话框 */
 
 typedef struct {
     lv_obj_t *scrim;      /* 全屏遮罩（可点空白关闭时挂回调用；不需要就忽略） */
@@ -73,7 +48,7 @@ typedef struct {
  *             传 LV_ALIGN_TOP_MID + 小偏移，卡片就停在键盘上方）
  *   y_ofs     对齐后的纵向偏移（px）
  *
- * 返回的结构体**按值返回**：调用方自己存一份（通常是个 static 变量），
+ * 返回的结构体按值返回：调用方自己存一份（通常是个 static 变量），
  * 关闭时把它的地址交给 ui_ba_close()。
  */
 ui_ba_dialog_t ui_ba_open(const char *title, int width_pct, lv_align_t align, int y_ofs);
@@ -93,7 +68,7 @@ void ui_ba_close(ui_ba_dialog_t *d);
 /* 只要手里有 scrim 指针的场合用这个（内部取第一个子对象当卡片）。 */
 void ui_ba_close_scrim(lv_obj_t *scrim);
 
-/* 暂停/恢复"点空白关闭"（默认**不**开启：调用方自己决定要不要挂回调） */
+/* 暂停/恢复"点空白关闭"（默认不开启：调用方自己决定要不要挂回调） */
 void ui_ba_scrim_dismissible(ui_ba_dialog_t *d, bool on);
 
 /*
@@ -102,14 +77,14 @@ void ui_ba_scrim_dismissible(ui_ba_dialog_t *d, bool on);
  */
 void ui_ba_on_close(ui_ba_dialog_t *d, void (*cb)(void *user), void *user);
 
-/* ------------------------------------------------------------------ 卡片内控件 */
+/* 卡片内控件 */
 
 /*
- * ★ 按下反馈（弹窗按钮的那套手感）：按住缩到 ≈92%（120 ms）、松手用 150 ms 缓出
- * 复原，**复原动画跑完**才把 on_click 当成一次点击派发；手指滑出对象
+ * 按下反馈（弹窗按钮的那套手感）：按住缩到 ≈92%（120 ms）、松手用 150 ms 缓出
+ * 复原，复原动画跑完才把 on_click 当成一次点击派发；手指滑出对象
  * （PRESS_LOST）只复原、不派发。on_click 传 NULL 就是"只要反馈、不要回调"。
  *
- * 弹窗里的按钮 / 选项行 / ✕ 都是它挂上去的；**标题栏的返回钮也共用这一份**
+ * 弹窗里的按钮 / 选项行 / ✕ 都是它挂上去的；标题栏的返回钮也共用这一份
  * （ui_core.cc 的 ui_back_button_create）—— 手感与常量只有一处，别在别处复制一套。
  * 实现与三条铁律见 ui_ba.cc 的"按下反馈"一节。
  */
@@ -142,7 +117,7 @@ lv_obj_t *ui_ba_hint(lv_obj_t *parent, const char *text);
 /* 一行正文（可换行，居中）——确认框的正文用它 */
 lv_obj_t *ui_ba_text(lv_obj_t *parent, const char *text);
 
-/* ------------------------------------------------------------------ 二次确认 */
+/* 二次确认 */
 
 /*
  * 二次确认框：标题（默认「通 知」）+ 正文 + 取消/确认。

@@ -1,15 +1,4 @@
-/*
- * ao_avatar.h —— 账号页头像：按 URL 异步下载 + 解码成 84px RGB565
- *
- * 与 ao_pl_cover 同一套线程纪律：
- *   - **工作线程**做 HTTP（online_netease_avatar_data，阻塞）+ JPEG/PNG 软解，
- *     写结果槽位，绝不碰 LVGL；
- *   - **LVGL 任务**（ao_result 的 200 ms 轮询 → ao_avatar_tick）取结果、建
- *     lv_image_dsc_t；页面自己决定要不要换 src；
- *   - 单槽缓存：屏上只有一张头像。换账号/退出/离开页面时 release。
- *
- * 头像很小（84x84 RGB565 = 14 KB），不做闲置超时；页面销毁时释放即可。
- */
+/* 账号页头像：按 URL 异步下载 + 解码成 84px RGB565 */
 #pragma once
 
 #include <stdbool.h>

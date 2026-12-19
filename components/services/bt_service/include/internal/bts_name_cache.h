@@ -1,7 +1,7 @@
 /*
  * bts_name_cache.h —— bt_service 内部：设备名缓存（MAC → 名字，存 NVS）
  *
- * 名字**只能**从 ESP_BT_AUDIO_EVENT_DEVICE_DISCOVERED 里拿到，所以扫描到的名字
+ * 名字只能从 ESP_BT_AUDIO_EVENT_DEVICE_DISCOVERED 里拿到，所以扫描到的名字
  * 按 MAC 存进 NVS，连接/重启后再按 MAC 反查（否则"开机自动连"那台设备只能显示 MAC）。
  * 细节见 bts_name_cache.cc 顶部注释。
  *

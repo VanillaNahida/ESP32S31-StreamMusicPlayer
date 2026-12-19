@@ -1,12 +1,4 @@
-/*
- * music_player.cc —— 播放控制（业务层）
- *
- * 搬迁自 app_music.cc 的 196–262（进度记忆）、496–698（起播/换曲/播放暂停）、
- * 1140–1315（播放事件与蓝牙媒体键）、3527–3577（开机恢复）与 seek 受理那一段。
- *
- * tick（500 ms 常驻心跳）在 music_tick.cc：它是原 474 行的大函数 tick_cb，
- * 按原注释的段落切成 13 个 `tick_*`，本体只做调度。
- */
+/* 播放控制（业务层） */
 #include "music_player.h"
 
 #include <stdio.h>
@@ -30,10 +22,10 @@
 
 static const char *TAG = "app_music";
 
-/* ------------------------------------------------------------------ 进度记忆 */
+/* 进度记忆 */
 
 /*
- * 进度记忆的唯一出口：**在线流式不记**。
+ * 进度记忆的唯一出口：在线流式不记。
  * 流地址是 CDN 带时效签名的 URL（几分钟后失效），存下来下次也用不了，
  * 反而会把"上次听到哪首本地歌"覆盖掉。下载兜底（本地文件）照常记。
  */
@@ -49,7 +41,7 @@ void music_player_save_progress(uint32_t pos_ms)
     play_state_track_set(st->track_path, pos_ms);
 }
 
-/* ------------------------------------------------------------------ 起播与换曲 */
+/* 起播与换曲 */
 
 /*
  * 起播一首：resume_ms > 0 表示"从这里的进度继续"（进度记忆 / 开机续播）。
@@ -89,7 +81,7 @@ void music_player_start_track_at(int idx, uint32_t resume_ms)
     st->seek_buf_pending = false;
 
     /* 封面：先退回占位（别把上一首的封面留在屏上），再交给工作线程解。
-     * ★ 同一首重起播（暂停后重来 / 续播定位）时屏上那张就是对的，别动它 ——
+     * 同一首重起播（暂停后重来 / 续播定位）时屏上那张就是对的，别动它 ——
      *   丢掉重来有可能永久拿不回来（在线封面缓冲一次性消费，见 music_cover.h）。 */
     if (music_cover_needs_reload(idx)) {
         music_view_player_cover_show(NULL, 0, 0);
@@ -179,7 +171,7 @@ void music_player_play_next(int dir)
 }
 
 /*
- * "加载中"判据 —— 用**状态**而不是控件。
+ * "加载中"判据 —— 用状态而不是控件。
  * 视图层那个 `s_c.btn_busy` 只反映播放器页上的按钮，用户在别的页面用蓝牙媒体键
  * 或音量键按播放时它是 false，那道门就漏了；两个判据的条件本身是同一个
  * （解析在线地址/抓封面歌词 on_busy、缓冲 buf_show）。
@@ -197,15 +189,7 @@ void music_player_on_play_pause(void)
         ui_toast("请先在本地音乐里选一首", 1600);
         return;
     }
-    /*
-     * ★ 加载中不受理（按钮此刻是转圈 + 禁用，见 music_view_player_set_busy）。
-     *
-     * 为什么必须在这里再挡一道：加载时按播放会走 `audio_service_toggle()`，
-     * 而这时会话可能刚建到一半 —— toggle 失败后落到下面的"重新起播"分支，
-     * 重新起播会**释放屏上的封面再重新请求**，而那份封面数据可能已经被消费掉 →
-     * 封面就"没了"（2026-10 用户报的"加载时点播放，封面丢失"）。
-     * `LV_STATE_DISABLED` 只是"看起来禁用"，吃不吃点击别依赖它。
-     */
+    /* 加载期间忽略播放操作，防止其他入口绕过按钮禁用状态。 */
     if (music_loading()) {
         ui_toast("正在加载，请稍候", 1000);
         return;
@@ -243,7 +227,7 @@ void music_player_stop(void)
     music_view_player_set_play_icon(false);
 }
 
-/* ------------------------------------------------------------------ 事件与媒体键 */
+/* 事件与媒体键 */
 
 /*
  * 播放事件 → LVGL 任务的中转标志。
@@ -323,28 +307,12 @@ void music_player_media_cmd_tick(void)
     ESP_LOGI(TAG, "media ctrl %d applied", cmd);
 }
 
-/* ------------------------------------------------------------------ seek 受理 */
+/* seek 受理 */
 
 bool music_player_seek_begin(uint32_t target)
 {
     music_state_t *st = music_state();
-    /*
-     * ★★ 2026-10 修（真机："这个 MP3 一拖进度条就立刻切下一曲"）：
-     *
-     * 现象链：探不出时长 → 用「文件大小 ÷ 码率」估出**偏大**的时长 → 用户拖到最右
-     *        → 落点越过文件尾 → 解码器立即 EOF → 引擎判定"放完" → app 切下一曲。
-     * 实证（同一个文件）：
-     *   I media_meta: mp3 probe: 128000 bps, 0 ms, 44100 Hz, 2ch     ← 探测 0 ms
-     *   I espaudiocore: MP3 Xing: duration=55.25s                    ← 解码器：55.25 s
-     *   I audio_seek: local seek -> 63842 ms                         ← 却拖到 63.8 s
-     *   I espaudiocore: decode finished: end of stream               ← 立刻 EOF
-     * 63.8 s 的来源就是"整文件 ÷ 128 kbps"，而这个文件带了 **33972 字节的 ID3v2**
-     * （封面等），把它算进音频长度就偏大了 ✗。
-     *
-     * 所以：**时长以解码器/引擎报的为准**（`audio_service_get_info()` 里那个是
-     * `espaudiocore_get_duration_ms()`，Xing/STREAMINFO 算出来的，准确），并把落点
-     * 夹到"离末尾 1 秒"以内 —— 宁可少拖一秒，也不能正好落在 EOF 上被当成播完。
-     */
+    /* 估算时长可能偏大，拖到末尾时避免越过 EOF 触发切歌。 */
     {
         const bool streamed = (st->on_mode && !st->on_stream_local);
         uint32_t dur = 0;
@@ -354,12 +322,12 @@ bool music_player_seek_begin(uint32_t target)
             dur = info.duration_ms;          /* 解码器/引擎给的最可信（Xing/STREAMINFO 算的） */
         } else if (st->dur_ms > 0) {
             /*
-             * ★ 退回**应用已知的时长**（探测值，或"文件大小 ÷ 码率"的估算）。
+             * 退回应用已知的时长（探测值，或"文件大小 ÷ 码率"的估算）。
              *   上一版这里只信解码器、它报 0 就直接拒绝，结果把这个文件也挡了 ✗：
              *     W app_music: 时长未知（app=87217 ms, decoder=0 ms），拒绝定位
-             *   —— 而 app=87217 ms 恰恰是**对的**（PC 侧逐帧解剖真值 87.04 s ✓，
+             *   —— 而 app=87217 ms 恰恰是对的（PC 侧逐帧解剖真值 87.04 s ✓，
              *   这个文件是无 Xing 头的标准 CBR，估算法本来就算得准 ✓）。
-             *   解码库对"无 Xing"文件不做估时（`duration` 返回 -1/0），所以**必须**
+             *   解码库对"无 Xing"文件不做估时（`duration` 返回 -1/0），所以必须
              *   用应用侧的值兜住，否则这类文件永远拖不动。
              */
             dur = st->dur_ms;
@@ -382,29 +350,7 @@ bool music_player_seek_begin(uint32_t target)
             return false;
         }
     }
-    /*
-     * ★★ A 方案（2026-10，用户报"一拖进度条就立刻切下一曲"）：
-     *
-     *   会话**已经结束/正在收尾**时（歌刚好放完，你这时松手提交拖动 ✗），
-     *   光让库挪一下读位置是没用的 —— 解码任务已经 EOF 退出，没人再解码 ⇒
-     *   输出始终是空的 ⇒ 引擎照旧走"播放完成"分支 ⇒ 切下一曲 ✗。
-     *   实测日志顺序（`local seek` 明明返回 OK 却表现为失败）：
-     *
-     *     I espaudiocore: decode finished: end of stream          ← ① 先 EOF
-     *     I audio_eng: end of stream (waiting for output drain)
-     *     I audio_seek: local seek -> 41864 ms                    ← ② seek 提交，返回 ESP_OK ✓
-     *     I espaudiocore: decode task exiting
-     *     I audio_eng: playback finished (gen 7)                  ← ③ 按"放完"处理 → 切歌 ✗
-     *
-     *   正确做法就是用户的意图："我要听 41.9 秒那里" ⇒ **按目标位置重新起播这首歌**。
-     *   复用现成入口 `music_player_start_track_at(idx, resume_ms)`（它内部就是
-     *   "起播 + 就绪后定位"，与进度记忆续播同一条路径 ✓，不新增状态 ✗）。
-     *
-     *   ⚠ 必须在下面的 `audio_service_seek_supported()` 那道门**之前**判断：
-     *     会话已经结束 ⇒ `audio_engine_session_active()` 为假 ⇒ 那道门会给
-     *     "定位失败：时长或码率未知" ✗，根本走不到这里 ✗。
-     *   ⚠ 只对**本地播放**这么做：在线曲目不在本地下标里，`st->index` 指向的是别的歌 ✗。
-     */
+    /* 解码任务已退出时须重开会话，仅移动文件指针无法恢复播放。 */
     {
         const bool local_now = (!st->on_mode || st->on_stream_local);
         if (local_now && st->index >= 0 && !music_loading() && !audio_service_is_playing()) {
@@ -415,20 +361,7 @@ bool music_player_seek_begin(uint32_t target)
             return true;
         }
     }
-    /*
-     * 能不能拖**只问服务**（`audio_service_seek_supported()`），不再按扩展名预拦：
-     *   - **本地文件恒真** —— vendored 库里每个解码器都实现了 `seek_ms()`
-     *     （WAV 按字节率、Vorbis `ov_pcm_seek`、Opus `op_pcm_seek`、M4A 走 mp4 demuxer、
-     *     FLAC/MP3 各有实现），所以 **wav / ogg / opus / m4a 本地也能拖**；
-     *     万一某个容器解不了，`audio_service_seek_ms()` 会返回错误，下面那句
-     *     "定位失败：…" 会如实告诉用户，而不是提前把功能挡掉。
-     *   - 在线流要求"容器能从流中间重开 + 已知总长与时长"（见 audio_seek.cc）。
-     *
-     * ⚠ 2026-10 用户问"opus/wav/ogg 为什么不能拖" —— 根因就是这里原先把
-     *   `music_track_seek_unsupported()`（一张**流式**容器名单）也用来挡本地文件。
-     *   那张名单现在改名为 `music_container_needs_seekable_source()`，
-     *   只用于"在线歌要不要先下载再播"。
-     */
+    /* 播放服务按实际输入类型判断 seek 能力。 */
     if (music_loading()) {
         ui_toast("正在加载，稍后再拖动", 1400);
         return false;
@@ -468,7 +401,7 @@ bool music_player_seek_begin(uint32_t target)
     st->seek_landing_wait = 10;
 
     /*
-     * ★ 标一个"seek 进行中"（2026-10 加，防止看门狗误伤）：
+     * 标一个"seek 进行中"（2026-10 加，防止看门狗误伤）：
      *   `audio_service_seek_ms()` 会把出声标志清零，于是 tick 看到
      *   "声称在播但没 PCM" —— 而本地那条看门狗阈值只有 8 s，一次慢一点的本地
      *   seek（大 FLAC 重新填缓冲）就会被判成"这个文件解不出来"直接跳过。

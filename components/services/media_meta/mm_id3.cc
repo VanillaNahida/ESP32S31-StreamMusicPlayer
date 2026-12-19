@@ -1,16 +1,4 @@
-/*
- * mm_id3.cc —— ID3v2（MP3）帧解析：封面帧 + 歌词帧 + ID3 文本编码
- *
- * 从 media_meta.cc 拆出（拆分蓝图 docs/refactor/05_media_meta.md §6.2）：
- * 原 381–478（id3_cover）、1319–1576（内嵌歌词 / 文本编码 / SYLT / id3_lyrics）。
- * **纯搬迁**，注释随函数一起搬（其中"unsync / 扩展头直接放弃"那条是真机踩过的坑）。
- *
- * 只解析需要的帧，不整块读 ID3（封面可能上百 KB）——帧头 fseek 过去，
- * 只读目标帧的 body。
- *
- * 依赖：mm_bits（字节序/synchsafe/MIME 判定）、mm_cover（mm_copy_image，
- * 与 FLAC 封面共用的"把图片字节拷给调用方"）。
- */
+/* ID3v2（MP3）帧解析：封面帧 + 歌词帧 + ID3 文本编码 */
 #include "internal/mm_id3.h"
 
 #include <stdlib.h>
@@ -24,7 +12,7 @@
 
 static const char *TAG = "media_meta";
 
-/* ---------------------------------------------------------- ID3v2 (MP3) */
+/* ID3v2 (MP3) */
 
 esp_err_t mm_id3_cover(FILE *f, uint8_t **out, size_t *out_len, bool *is_png)
 {
@@ -137,7 +125,7 @@ esp_err_t mm_id3_cover(FILE *f, uint8_t **out, size_t *out_len, bool *is_png)
  * 只读 USLT/SYLT 这一帧的 body。
  */
 
-/* ---------------------------------------------------------- 文本编码转换 */
+/* 文本编码转换 */
 
 /* ID3 文本 → UTF-8，返回写入字节数（保证 dst NUL 结尾）。
  * enc: 0=Latin1, 1=UTF-16(带 BOM), 2=UTF-16BE, 3=UTF-8 */

@@ -1,24 +1,4 @@
-/*
- * music_info.cc —— "歌曲信息"弹窗（播放器页 ⓘ 按钮）
- *
- * 需求（2026-10 用户）：循环模式按钮**左边**加一个信息按钮，点开弹窗看：
- *   歌曲标题、艺术家、作曲家、专辑、时长、文件格式、文件大小、
- *   采样率、比特率、比特率（实时）、位深、声道、文件路径。
- *   信息多的时候要能滑动查看。
- *
- * 数据来源（各自的"真值"在哪，别串台）：
- *   - 标题/艺术家：本地取曲库索引（storage_service_track），在线取歌单项；
- *   - 专辑/作曲家：文件标签（media_meta_read_tags，MP3/FLAC；其它容器显示 "—"）；
- *   - 时长/文件大小/格式/路径：播放状态 + stat + 路径后缀（在线流显示流的字节数）；
- *   - 采样率/位深/声道：**解码器上报的源格式**（audio_service_source_format）——
- *     在线流没有探测值，用 get_info() 会是空的；
- *   - 比特率：audio_service_bitrate()（本地探测平均 / 在线"总字节÷时长"+实测纠偏）；
- *   - 比特率（实时）：由"位置推进 ÷ 墙钟"实测出来的**实际播放速率**乘上平均码率，
- *     每 500 ms 刷一次 —— 卡顿/变调时这个数会明显偏离标称值。
- *
- * 线程：全部在 LVGL 任务里跑。`media_meta_read_tags()` 要读文件（几 KB），
- * 所以**只在打开弹窗的那一下读一次**，不是每帧读。
- */
+/* 展示源文件参数和实际输出格式。 */
 
 #include "music_info.h"
 
@@ -57,7 +37,7 @@ static int64_t   s_rt_us;
 static uint32_t  s_rt_bps;          /* 实测有效码率（平滑后） */
 static int       s_fill_idx = -2;   /* info_fill() 填的是哪一首（换曲后要重填） */
 
-/* ------------------------------------------------------------------ 小工具 */
+/* 小工具 */
 
 /* "03:24" / "--:--" */
 static void fmt_time(uint32_t ms, char *out, size_t cap)
@@ -70,7 +50,7 @@ static void fmt_time(uint32_t ms, char *out, size_t cap)
 }
 
 /* 文件后缀（大写）。在线 URL 先切掉 ?query，避免把签名串当后缀。
- * ⚠ 全程**不做整串拷贝**（路径长达 600 字节，拷进小 buf 会触发
+ * 全程不做整串拷贝（路径长达 600 字节，拷进小 buf 会触发
  *   -Werror=format-truncation），只扫最后一段文件名。 */
 static void fmt_ext(const char *path, char *out, size_t cap)
 {
@@ -130,7 +110,7 @@ static void set_row(int row, const char *text)
     }
 }
 
-/* ------------------------------------------------------------------ 行构造 */
+/* 行构造 */
 
 /* 一行 = 左侧字段名（固定宽度、暗色）+ 右侧值（可换行） */
 static lv_obj_t *add_row(lv_obj_t *parent, const char *name, bool wrap)
@@ -145,13 +125,7 @@ static lv_obj_t *add_row(lv_obj_t *parent, const char *name, bool wrap)
     lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
 
-    /*
-     * ⚠ 配色必须用 **ui_ba.h 里的卡片配色**，不能用页面的 UI_COLOR_FG：
-     *   BA 对话框的卡片**恒为白底**（BA_CARD），而 UI_COLOR_FG 是给深色页面用的
-     *   **白字** —— 用它就是"白底白字"，实机完全看不清（2026-10 用户报）。
-     *   这里：字段名 = slate-600（次要正文）、值 = slate-800（正文），与
-     *   ui_ba_text()/ui_ba_hint() 在同一个色阶上，整张卡片观感一致。
-     */
+    /* 弹窗使用卡片配色，保持文字与背景的对比度。 */
     lv_obj_t *k = lv_label_create(row);
     lv_obj_set_style_text_font(k, UI_FONT_SMALL, LV_PART_MAIN);
     lv_obj_set_style_text_color(k, lv_color_hex(BA_TEXT_BODY), LV_PART_MAIN);
@@ -167,7 +141,7 @@ static lv_obj_t *add_row(lv_obj_t *parent, const char *name, bool wrap)
     return v;
 }
 
-/* ------------------------------------------------------------------ 内容填充 */
+/* 内容填充 */
 
 static void info_fill(void)
 {
@@ -221,7 +195,7 @@ static void info_fill(void)
     fmt_size(bytes, buf, sizeof(buf));
     set_row(6, buf);
 
-    /* 8~10) 采样率 / 位深 / 声道：**解码器上报的源格式**（在线也有值） */
+    /* 8~10) 采样率 / 位深 / 声道：解码器上报的源格式（在线也有值） */
     uint32_t rate = 0;
     uint8_t ch = 0, bits = 0;
     if (audio_service_source_format(&rate, &ch, &bits)) {
@@ -306,7 +280,7 @@ static void info_live_cb(lv_timer_t *t)
     s_rt_us     = now;
 }
 
-/* ------------------------------------------------------------------ 开关 */
+/* 开关 */
 
 void music_info_close(void)
 {
@@ -339,11 +313,7 @@ void music_info_open(void)
         return;
     }
 
-    /*
-     * **居中**显示（2026-10 用户要求：原来是 TOP_MID，偏上）。
-     * 与 ui_ba_confirm() 的用法一致；列表本身有 54% 屏高的上限 + 滚动，
-     * 所以卡片再长也不会顶出屏幕。
-     */
+    /* 弹窗相对屏幕居中。 */
     s_dlg = ui_ba_open("歌曲信息", 76, LV_ALIGN_CENTER, 0);
     if (!s_dlg.scrim) {
         return;
@@ -355,7 +325,7 @@ void music_info_open(void)
     }, NULL);
 
     /*
-     * 字段列表：**可滚动**（需求："信息较多的话就设置可以滑动查看"）。
+     * 字段列表：可滚动（需求："信息较多的话就设置可以滑动查看"）。
      * 高度按屏幕百分比给，13 行 + 长路径换行时不至于把卡片撑出屏幕。
      */
     lv_obj_t *list = lv_obj_create(s_dlg.body);

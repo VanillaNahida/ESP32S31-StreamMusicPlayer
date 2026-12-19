@@ -1,12 +1,4 @@
-/*
- * ao_result.h —— 结果分发与 200 ms 轮询
- *
- * 这是"工作线程 → 界面"的唯一出口：
- *   ao_result_poll_cb（lv_timer，LVGL 任务上下文）
- *     ├─ 网络态变化 → 重建三页
- *     ├─ ao_work_take() → 按 kind 分派（含二维码状态机）
- *     └─ 登录态下昵称/歌单的退避补拉
- */
+/* 结果分发与 200 ms 轮询 */
 #pragma once
 
 #include "lvgl.h"

@@ -2,7 +2,7 @@
  * bts_audio.cc —— bt_service 内部：SBC 编码器 + 软件 ASRC + 重采样暂存
  *
  * 从 bt_service.cc 445–671 原样搬来（bt_enc_close / bt_asrc_open / bt_enc_open /
- * bt_stage_append，注释全部跟着走）。**没有改任何参数**：bitpool 封顶 40、
+ * bt_stage_append，注释全部跟着走）。没有改任何参数：bitpool 封顶 40、
  * ASRC 走软件路径、缓冲分配方式、日志文案都与拆分前逐字一致。
  *
  * 状态定义在本文件（原来是 bt_service.cc 的 static），通过 bts_audio.h 给 feed 任务用；
@@ -45,30 +45,9 @@ uint32_t          bts_stage_len;
 /* 当前 A2DP 流句柄（写：BT 回调任务 / deinit；读：feed 任务） */
 esp_bt_audio_stream_handle_t bts_stream;
 
-/* ---------------------------------------------------------------- PCM → A2DP */
+/* PCM → A2DP */
 
-/*
- * ⚠ A2DP 源要的是**编码后的帧**，不是 PCM —— 这是"推给蓝牙没声音"的根因。
- *
- * esp_bt_audio 的源头音流通路只是把调用方写进来的字节原样打包发出去
- * （bt_audio_classic_stream.c: release_write → xQueueSend(data_q)，
- *  bt_audio_a2dp_src.c: 从 data_q 收包 → esp_a2d_source_audio_data_send()），
- * **组件内部不做任何编码**。它按"一个包 = 一个编码帧"来算批次：
- *     max_batch_size = (MTU - 头) / sbc_frame_size
- *     data_size      = Σ 每个包的 data_len      // 超过 MTU 直接整批丢掉
- *     rtp_ts        += samples_per_frame × 包数
- * 我们要做的正是官方示例里 pipeline 的 `aud_enc` 那一级
- * （examples/bt_audio/main/stream_proc.c: esp_gmf_audio_enc_reconfig(...)
- *  用的就是 esp_bt_audio_stream_get_codec_info() 给的 codec_cfg），
- * 也就是：PCM → SBC 编码 → 一包一帧 → acquire_write/release_write。
- *
- * 如果直接把 2 KB 的 PCM 当一个包写进去，不但内容不是 SBC 帧（耳机解出来是噪音），
- * 每批的 data_size 还会超过 MTU 被整批丢弃 —— 现象就是**完全没声音**。
- *
- * codec_cfg 是组件按**协商结果**生成好的 esp_sbc_enc_config_t（采样率/声道/
- * block/subband/bitpool 都是对端定的），所以这里不能自己拼参数，
- * 必须拿 codec_cfg 去开编码器，否则耳机解不了。
- */
+/* A2DP 源直接打包已编码的 SBC 帧，写入前须按协商参数编码 PCM。 */
 
 void bts_audio_close(void)
 {
@@ -91,19 +70,7 @@ void bts_audio_close(void)
     bts_asrc_out_cap_samples = 0;
 }
 
-/*
- * 打开 48 kHz → dest_rate 的重采样器。
- *
- * ⚠ 这里刻意用**软件** ASRC，不用硬件（ESP_ASRC_PERF_TYPE_AUTO/HW_ONLY）：
- *   S31 的硬件 ASRC 走 GDMA，输入/输出缓冲要满足 cache-line 对齐与 PSRAM 一致性，
- *   组件把这类缓冲的分配交给调用方（asrc_mem.c 用 MALLOC_CAP_SPIRAM 问对齐），
- *   一旦缓冲的归属/同步没对齐，CPU 读到的就是没写完/过期的重采样数据 ——
- *   现场表现正是"先慢放、几秒后全是噪音"。
- *   48k→44.1k 立体声的软件重采样在 320 MHz 上有的是余量（每秒不到 200 KB），
- *   而且完全绕开 DMA/cache，先用可靠的软件路径；要上硬件 ASRC 就应该整体
- *   走官方 GMF 管线（io_file → aud_dec → aud_rate_cvt → aud_enc → io_bt），
- *   让 GMF 管缓冲，而不是在这里手工拼。
- */
+/* 对端采样率与 48 kHz 不同时，在发送任务中用软件转换。 */
 bool bts_asrc_open(uint32_t dest_rate)
 {
     esp_asrc_cfg_t cfg = {};
@@ -184,7 +151,7 @@ bool bts_enc_open(esp_bt_audio_stream_handle_t h)
     esp_audio_enc_config_t cfg = {};
     cfg.type   = ESP_AUDIO_TYPE_SBC;
     /*
-     * ⚠ 这里必须用**拷贝**：`info.codec_cfg` 是组件内部协商结果的内存，
+     * 这里必须用拷贝：`info.codec_cfg` 是组件内部协商结果的内存，
      *   直接改它会污染协议栈自己的记录（也说不清谁拥有它）。
      */
     esp_sbc_enc_config_t sbc = {};
@@ -224,7 +191,7 @@ bool bts_enc_open(esp_bt_audio_stream_handle_t h)
     }
     bts_stage_len = 0;
 
-    /* 协商参数以 codec_info 为准（channels 是声道**位掩码**，要 popcount 才是声道数） */
+    /* 协商参数以 codec_info 为准（channels 是声道位掩码，要 popcount 才是声道数） */
     bts_rate     = (int)info.sample_rate;
     bts_channels = __builtin_popcount((unsigned)info.channels);
 

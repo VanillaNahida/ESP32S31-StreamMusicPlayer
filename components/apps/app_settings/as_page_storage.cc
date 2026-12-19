@@ -1,15 +1,4 @@
-/*
- * as_page_storage.cc —— 存储二级页（容量卡 / 占用条 / 卡的物理信息 / 热插拔重画）
- *
- * 原 app_settings.cc：
- *   - 存储详情页的说明注释（1381–1397）+ STORAGE_SD_POLL_MS
- *   - s_storage_body / s_storage_timer / s_storage_sd_gen（1399–1401）
- *   - storage_fmt_size_kb（1404–1418）→ 移到 as_fmt.cc，改名 as_fmt_size_kb
- *     （**纯逻辑**，与 as_fmt_bytes 放在一起，可 host 单测）
- *   - storage_add_info / storage_add_hint / storage_add_gauge / storage_rebuild /
- *     storage_on_rescan / storage_sd_tick / storage_on_delete / page_storage
- *     （1421–1625）**逐字搬迁**
- */
+/* 存储容量与 SD 卡管理。 */
 #include <stdint.h>
 #include <stdio.h>
 
@@ -27,30 +16,7 @@
 
 static const char *TAG = "app_settings";
 
-/*
- * 存储详情页（用户需求："存储需要设置为可点开，点击后显示 SD 卡的全部详细信息，
- * 包括总容量、可用容量，并绘制一个存储状态占用条"）。
- *
- * 构成：
- *   - 状态行：已挂载 / 未检测到；挂载点；文件系统
- *   - **容量卡**：`已用 x / 共 y` + **占用条** + `可用 z`（lv_bar；用了 90% 以上
- *     换成红色提醒快满）
- *   - **测速卡**：顺序读写测速（开始/停止、进度条、写入/读取速度；2026-12 加，
- *     见下面"顺序读写测速"一段）
- *   - 明细行：总容量 / 已用 / 可用 / 卡类型 / 数据线宽度 / 工作频率 / 卡容量 /
- *     卡片名称 / 序列号
- *   - 右上角"重新检测"：热插拔监控任务每 1.5 秒已经在试了，这个按钮是"立刻再试
- *     一次"的手动入口（storage_service_sd_rescan()，与监控任务共用一把锁）
- *
- * 页面进来读一次，之后由 storage_sd_tick 盯着 SD 状态代次：插拔卡（或换卡）
- * 会自动重画，不用退出去重进。
- *
- * 2026-12 新增：页面底部「顺序读写测速」卡（用户需求："在设置页的 SD 卡界面添加
- * 一个测速功能来测试 SD 卡的读写速度（顺序），可随时中断和结束后自动清理测试文件"）。
- * 测速任务归 storage_service（sd_bench.cc）—— 一次要读写十几 MB，不能占 LVGL 任务；
- * 本页只负责按钮/进度/结果。离开页面或拔卡时这里**只发中断请求**，删临时文件
- * 由任务自己在收尾里做（页面销毁后回调不能再碰已释放的控件）。
- */
+/* 存储详情与 SD 卡操作。 */
 #define STORAGE_SD_POLL_MS 500
 
 static lv_obj_t *s_storage_body;
@@ -83,7 +49,7 @@ static void storage_add_gauge(uint32_t total_kb, uint32_t free_kb)
 {
     const uint32_t used_kb = (total_kb > free_kb) ? (total_kb - free_kb) : 0;
     const uint32_t pct     = total_kb ? (uint32_t)(((uint64_t)used_kb * 100u) / total_kb) : 0;
-    /* ⚠ LVGL 9 的 lv_color_t 是**结构体**，不能用 uint32_t 存（老代码里 lv_color_hex()
+    /* LVGL 9 的 lv_color_t 是结构体，不能用 uint32_t 存（老代码里 lv_color_hex()
      *   返回的就是 lv_color_t）—— 类型写 lv_color_t，后面直接传，别再套一次 lv_color_hex() */
     const lv_color_t tint = (pct >= 90u) ? lv_color_hex(0xB5504E) : UI_COLOR_ACCENT;
 
@@ -100,7 +66,7 @@ static void storage_add_gauge(uint32_t total_kb, uint32_t free_kb)
     lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
 
     /* 第一行：左边"已用 x / 共 y"，右边大号百分比。
-     * ⚠ 高度给常量、不要 LV_SIZE_CONTENT：这一行里的两个 label 是 lv_obj_align()
+     * 高度给常量、不要 LV_SIZE_CONTENT：这一行里的两个 label 是 lv_obj_align()
      *   按父容器尺寸定位的，而 LV_SIZE_CONTENT 的高度又要反过来由子对象算 ——
      *   这种"互相依赖"在 LVGL 里会算出 0 高（经典坑），直接给一个行高最省事。 */    lv_obj_t *line = lv_obj_create(card);
     lv_obj_remove_style_all(line);
@@ -147,7 +113,7 @@ static void storage_add_gauge(uint32_t total_kb, uint32_t free_kb)
     lv_label_set_text_fmt(free_l, "可用 %.20s", freebuf);
 }
 
-/* ---------------------------------------------------------------- 顺序读写测速 */
+/* 顺序读写测速 */
 /*
  * 控件指针：storage_rebuild() 会把 body 里的东西全删了重建（插拔卡），
  * 所以这些指针每次重建都要重新赋，删之前先置 NULL —— refresh() 只认"非空"。
@@ -361,7 +327,7 @@ static void storage_rebuild(void)
     if (!storage_service_sd_is_mounted()) {
         /*
          * 卡没了：正在跑的测速没必要硬撑（后面的文件操作只会连续失败），
-         * 发个中断让它尽快收尾 —— **删临时文件仍是任务自己的事**（本页可能马上
+         * 发个中断让它尽快收尾 —— 删临时文件仍是任务自己的事（本页可能马上
          * 就被 pop 掉，不能再依赖这里的回调）。
          */
         storage_service_bench_abort();

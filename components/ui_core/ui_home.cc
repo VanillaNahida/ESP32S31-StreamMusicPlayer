@@ -1,17 +1,4 @@
-/*
- * ui_home.cc —— 首页：大字号时钟 + 日期 + APP 图标网格
- *
- * 网格用 flex-wrap 自动布局（不写死列数），换方向后能重排；
- * 图标统一用 LVGL 内置 symbol + 纯色圆角块，**不用 emoji**。
- *
- * 两条按需求定下的布局纪律：
- *   1) 网格**左对齐**（LV_FLEX_ALIGN_START，主轴左起）：换行后的最后一行
- *      从最左边开始排，与第一行首列对齐；用 CENTER 的话"设置"这种单独
- *      占一行的图标会漂到屏幕中间，跟上面的音乐图标对不齐。
- *   2) 首页底部**不放浮动迷你播放条**（已按需求移除）。
- *
- * M1 阶段各 APP 的 create() 还是占位页，M2/M3 会替换成真实页面。
- */
+/* 首页：大字号时钟 + 日期 + APP 图标网格 */
 #include "ui_core.h"
 #include "ui_internal.h"
 #include "ui_metrics.h"
@@ -24,7 +11,7 @@
 
 static const char *TAG = "ui_home";
 
-/* ------------------------------------------------------------------ 占位页 */
+/* 占位页 */
 
 static lv_obj_t *placeholder_page(const app_desc_t *app)
 {
@@ -76,7 +63,7 @@ static void register_default_apps(void)
     }
 }
 
-/* ------------------------------------------------------------------ 点击 */
+/* 点击 */
 
 static void on_app_clicked(lv_event_t *e)
 {
@@ -88,13 +75,13 @@ static void on_app_clicked(lv_event_t *e)
         ui_toast("该功能尚未实现", 1400);
         return;
     }
-    /* ui_router_push 会**拷贝**描述符本身，所以这里传栈上临时量是安全的 */
+    /* ui_router_push 会拷贝描述符本身，所以这里传栈上临时量是安全的 */
     page_desc_t page = { app->id, app->create, app->on_enter, app->on_exit };
     page.no_back = (app->flags & APP_FLAG_NO_BACK) != 0;   /* 自带返回钮的页不叠全局键 */
     ui_router_push(&page);
 }
 
-/* ------------------------------------------------------------------ 时钟 */
+/* 时钟 */
 
 static lv_obj_t *s_big_clock;
 static lv_obj_t *s_date_row;
@@ -132,7 +119,7 @@ static void clock_timer_cb(lv_timer_t *t)
     }
 }
 
-/* ------------------------------------------------------------------ 首页 */
+/* 首页 */
 
 static lv_obj_t *s_home_scr;      /* 当前首页 screen（解码任务要往它身上贴背景图） */
 
@@ -174,17 +161,7 @@ lv_obj_t *ui_home_create(void)
     lv_label_set_text(s_big_clock, "--:--");
     lv_obj_align(s_big_clock, LV_ALIGN_TOP_MID, 0, UI_STATUSBAR_H + UI_PX_H(6));
 
-    /* 日期 + 星期
-     *
-     * ★ 必须给**满宽 + 文字居中**，不能只靠下面那句 align_to() 居中 ——
-     *   `lv_obj_align_to()` 是**一次性**定位：它内部先
-     *   `lv_obj_set_style_align(obj, LV_ALIGN_TOP_LEFT)` 再 `lv_obj_set_pos(x, y)`，
-     *   x/y 只按**调用那一刻**的宽高算一次，之后文字再变长就只会往**右**长
-     *   （label 默认宽度是"内容宽"）——于是"等待校时"换成"10月8日 · 星期三"之后
-     *   整行看起来就偏右了（2026-10 用户报）。
-     *   给满宽 + LV_TEXT_ALIGN_CENTER 后，位置只跟屏幕有关，与文字长短无关。
-     *   （align_to 内部会自己 update_layout，所以 LV_PCT 宽度在这里已经生效。）
-     */
+    /* 日期使用全宽居中，避免文本变化后一次性定位失效。 */
     s_date_row = lv_label_create(scr);
     lv_obj_set_style_text_font(s_date_row, UI_FONT_TEXT, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_date_row, UI_COLOR_ACCENT, LV_PART_MAIN);

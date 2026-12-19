@@ -1,15 +1,4 @@
-/*
- * os_pl_format.cc —— 歌单二进制文件：路径 / 写盘 / 读回 / 记录编解码
- *
- * 逐字搬自原 online_service.cc（pl_path 801–808、pl_save 811–848、pl_load 851–899），
- * 外加把 search_local（1076–1101）里那份**重复的**读盘循环收敛成 os_pl_open_for_scan()
- * + os_pl_read_record()（老代码只校验 magic，这里照旧，见头文件说明）。
- *
- * 读写行为（拆分蓝图的实测记录，别"顺手优化"）：
- *   - pl_save **非原子**（无 .tmp + rename）；
- *   - pl_load 不校验文件长度，fread 失败就 break（截断文件不报错），
- *     标题为空串的记录被跳过并压紧，got == 0 才返回 ESP_ERR_INVALID_RESPONSE。
- */
+/* 歌单二进制文件：路径 / 写盘 / 读回 / 记录编解码 */
 #include "internal/os_pl_format.h"
 
 #include <stdio.h>
@@ -63,7 +52,7 @@ esp_err_t os_pl_save(const char *id, const online_song_t *songs, size_t count)
         os_str_copy(rec.audio_url, sizeof(rec.audio_url), songs[i].audio_url);
         os_str_copy(rec.lrc_url, sizeof(rec.lrc_url), songs[i].lrc_url);
         /*
-         * 音源信息塞进 rsv 扩展区（**不动磁盘格式、不升 version**）：
+         * 音源信息塞进 rsv 扩展区（不动磁盘格式、不升 version）：
          *   rsv[0]    = src（0 网易云 / 1 QQ）
          *   rsv[1..2] = dur_sec（小端 uint16，秒）
          *   rsv[4..]  = mid（QQ 的歌曲 mid，NUL 结尾）

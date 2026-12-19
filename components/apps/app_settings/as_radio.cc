@@ -1,19 +1,4 @@
-/*
- * as_radio.cc —— 无线总开关（Wi-Fi / 蓝牙）的**全部**跨任务面
- *
- * 原 app_settings.cc：
- *   - s_radio_busy（56）与 49–55 的注释
- *   - settings_on_delete（267–276）→ 仍留主页（它只管主页摘要），不在这里
- *   - radio_toggle_task（285–295）
- *   - on_radio_switch（297–329）
- *   - radio_sw_register（341–350）/ radio_sw_deleted（357–365）/ radio_sw_sync（373–394）
- *   - on_radio_switch_clicked（397–400）
- *   - make_switch_row（450–529）→ as_radio_switch_row
- *
- * ⚠ 本文件是组件里**唯一**有跨任务共享变量的地方：
- *   `s_radio_busy` 由 LVGL 任务读写、由 radio_sw 任务清 0。拆分时按蓝图 R1 的
- *   建议保留 `volatile`（语义与拆分前完全一致，不加原子/信号量 ⇒ 零行为变化）。
- */
+/* Wi-Fi 和蓝牙开关的公共交互逻辑。 */
 #include "as_radio.h"
 
 #include <stdbool.h>
@@ -35,7 +20,7 @@
  *   - `s_radio_busy`：1 = 正在切 Wi-Fi，2 = 正在切蓝牙（切换过程中开关位置不刷，
  *     免得跟手指打架）；
  *   - 开关控件本身登记在 s_radio_sw[] 里 —— 设置主页一行、Wi-Fi / 蓝牙子页顶部各一行，
- *     它们是**同一个开关的两个实例**，由 as_radio_sw_sync()（原 radio_sw_sync()）一起拉齐。
+ *     它们是同一个开关的两个实例，由 as_radio_sw_sync()（原 radio_sw_sync()）一起拉齐。
  */
 static volatile int s_radio_busy;
 
@@ -47,7 +32,7 @@ int as_radio_busy(void)
 /*
  * 无线总开关（需求："给 wifi 和蓝牙添加开关，记忆开关状态，只有开启的时候才使用，
  * 不开启的话就释放资源"）：
- *   - 动作在**后台任务**里做：init/deinit 都是阻塞的（几百毫秒~1 秒），
+ *   - 动作在后台任务里做：init/deinit 都是阻塞的（几百毫秒~1 秒），
  *     不能在 LVGL 任务里跑；
  *   - 开关位置由各页 tick 按服务真实状态刷新（切换过程中先不刷，免得打架）。
  */
@@ -78,7 +63,7 @@ static void on_radio_switch(lv_event_t *e)
     const bool want_on = lv_obj_has_state(sw, LV_STATE_CHECKED);
     s_radio_busy = which;
     /*
-     * ★ 必须**钉在 BTC 核**上跑（和 main 里的 radio_init_task 一样）：
+     * 必须钉在 BTC 核上跑（和 main 里的 radio_init_task 一样）：
      * esp_bt_audio 的 A2DP source 注册会和 BTC 任务里的 deinit 路径抢一个静态标志
      * （btc_av.c: g_a2dp_on_deinit），不同核/不同优先级下会撞成
      *   ESP_ERROR_CHECK failed: ESP_ERR_INVALID_STATE ... a2dp_src_register_sbc_sep(seid)
@@ -118,7 +103,7 @@ static void radio_sw_register(int which, lv_obj_t *sw)
 }
 
 /*
- * ★ 开关对象销毁时必须注销。
+ * 开关对象销毁时必须注销。
  *   子页会被反复 push/pop，页面一销毁那个 lv_switch 就没了；不注销的话
  *   as_radio_sw_sync() 会拿一个已释放的指针去 add/remove_state（use-after-free）。
  */
@@ -167,26 +152,7 @@ static void on_radio_switch_clicked(lv_event_t *e)
     lv_event_stop_bubbling(e);
 }
 
-/*
- * 开关行（需求：开关与"进入子页"合并成一行，别再像以前那样
- * "上面一行开关 + 下面一行同名条目"）：
- *
- *     [图标] [名称 / 状态]  [开关] [›]
- *      └──────── 点这些进子页 ─────┘ └只切换┘
- *
- *   - 点**开关图案** → 只切开关，不跳页；
- *   - 点行里其它任何地方（图标 / 名称 / 状态 / › / 空白）→ 进子页；
- *   - 子页顶部放**同一个**开关（sub 传 NULL），两边状态由 as_radio_sw_sync()
- *     （原 radio_sw_sync()）对齐，子页里改完返回主页立刻一致。
- *
- * 两个实现要点：
- *   1) lv_switch 被点会发 CLICKED，而 LVGL 默认让事件**冒泡**到父对象 ——
- *      不挡住的话"点开关"会连带触发行的"进子页"（见 on_radio_switch_clicked）；
- *   2) 开关要能被各页的 tick 刷到，所以登记进 s_radio_sw[]，销毁时注销。
- *
- * @param sub        非 NULL = 点这一行进该子页；NULL = 只做开关（子页顶部用）
- * @param status_out 状态文字 label（可为 NULL）；主页两行由 settings_tick 填摘要
- */
+/* 开关和子页入口共用一行，分别处理点击。 */
 lv_obj_t *as_radio_switch_row(lv_obj_t *parent, const char *sym, uint32_t accent,
                               const char *name, int which,
                               const subpage_desc_t *sub, lv_obj_t **status_out)

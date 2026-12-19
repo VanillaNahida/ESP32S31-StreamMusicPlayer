@@ -1,23 +1,4 @@
-/*
- * usb_audio_service.cc —— USB 声卡（UAC 1.0 Speaker）输出
- *
- * 数据通路：audio_output.cc 的 out_task → usb_audio_write() → uac_host_device_write()
- *          → 等时端点（192 B/ms）→ USB 声卡。**与往板载 codec 写的完全是同一块 PCM**
- *          （输出级已经恒为 48 kHz/16bit/2ch），所以这里不做任何格式转换。
- *
- * 线程模型（照 usb_host_uac 官方 audio_player 例程）：
- *   usb_audio_task   —— usb_host_install() 之后泵 usb_host_lib_handle_events()，
- *                       并从事件队列里取"开/关声卡"的动作（打开设备会做控制传输，
- *                       不能在驱动回调里做，会卡住 UAC 的后台任务）；
- *   UAC 后台任务     —— uac_host_install(create_background_task=true) 建的，
- *                       驱动回调/设备回调都在这个任务里跑。
- *
- * ⚠ 拔出的处理是**两段式**的，这一点是需求（"必须立即切回内置输出"）：
- *   1. 设备回调（UAC 任务）里**立刻**把 s_ready 清 0 并通知上层 —— 只做标志，
- *      绝不去 close/重开（设备已经没了，控制传输会一直超时，那就不是"立即"了）；
- *   2. 真正的收尾（stop + close）交给 usb_audio_task 的事件队列，晚几十毫秒无妨。
- *   另外 audio_output 的写路径还有第三道保险：写失败就地回落板载（见 write_out）。
- */
+/* USB 主机音频输出。设备操作与事件处理使用独立任务。 */
 #include "usb_audio_service.h"
 
 #include <stdarg.h>
@@ -36,7 +17,7 @@
 
 static const char *TAG = "usb_audio";
 
-/* 与输出级的硬约定：进本组件的是 48 kHz / 2ch / **16-bit**（192 B/ms，全工程唯一时间轴） */
+/* 与输出级的硬约定：进本组件的是 48 kHz / 2ch / 16-bit（192 B/ms，全工程唯一时间轴） */
 #define USB_AUDIO_RATE       48000
 #define USB_AUDIO_CH         2
 #define USB_AUDIO_BITS       16
@@ -53,9 +34,9 @@ static const char *TAG = "usb_audio";
 #define UAC_TASK_STACK       4096
 
 /*
- * ⚠ 设备侧位深**不一定**是 16：不少 UAC 声卡 / 无线耳机接收器只暴露 24-bit alt
+ * 设备侧位深不一定是 16：不少 UAC 声卡 / 无线耳机接收器只暴露 24-bit alt
  *   （2026-10 实测：291D:385D "MCHOSE V9 PRO" 只有 `alt 1: 2ch 24bit`）。
- *   这种设备我们把 16-bit PCM **左移 8 位扩成 24-bit**（3 字节/样本，288 B/ms）再推。
+ *   这种设备我们把 16-bit PCM 左移 8 位扩成 24-bit（3 字节/样本，288 B/ms）再推。
  *   只是装进更宽的容器、不增加信息量，但设备只认这个格式，没得选。
  *   16/24/32 都支持，subframe 字节数在 open 时按设备实际能力定（见 s_sub）。
  */
@@ -119,7 +100,7 @@ static volatile uint8_t           s_sub;
  */
 static uint8_t                    s_conv[USB_WRITE_CHUNK / 2 * 4];
 
-/* ------------------------------------------------------------------ 小工具 */
+/* 小工具 */
 
 /* 通知上层（只发一次状态，不做任何会阻塞的事） */
 static void notify(bool ready)
@@ -188,7 +169,7 @@ static bool alt_supports_48k(const uac_host_dev_alt_param_t *p)
     return USB_AUDIO_RATE >= p->sample_freq_lower && USB_AUDIO_RATE <= p->sample_freq_upper;
 }
 
-/* ------------------------------------------------------------------ 事件回调 */
+/* 事件回调 */
 
 /* 驱动回调：发现 UAC 播放/录音接口（UAC 后台任务上下文，不能阻塞） */
 static void uac_driver_cb(uint8_t addr, uint8_t iface_num,
@@ -206,7 +187,7 @@ static void uac_driver_cb(uint8_t addr, uint8_t iface_num,
     }
 }
 
-/* 设备回调：**拔出通知的第一时间**就在这里 */
+/* 设备回调：拔出通知的第一时间就在这里 */
 static void uac_device_cb(uac_host_device_handle_t dev, const uac_host_device_event_t event, void *arg)
 {
     (void)dev;
@@ -215,7 +196,7 @@ static void uac_device_cb(uac_host_device_handle_t dev, const uac_host_device_ev
     case UAC_HOST_DRIVER_EVENT_DISCONNECTED:
     case UAC_HOST_DEVICE_EVENT_TRANSFER_ERROR:
         /*
-         * ★ 需求：播放中拔出必须**立即**切回内置输出。
+         * 需求：播放中拔出必须立即切回内置输出。
          *   这里只清标志 + 通知（纯内存操作，微秒级），
          *   close/stop 交给 usb_audio_task（对已拔掉的设备做控制传输会一直超时）。
          */
@@ -243,7 +224,7 @@ static void uac_device_cb(uac_host_device_handle_t dev, const uac_host_device_ev
     }
 }
 
-/* ------------------------------------------------------------------ 开 / 关设备 */
+/* 开 / 关设备 */
 
 static void close_dev(void)
 {
@@ -268,8 +249,8 @@ static void close_dev(void)
 /*
  * 打开播放接口并起流。
  *
- * ⚠ **只允许在 usb_action_task 里调用**（里面对 AudioControl 的整定会阻塞若干毫秒到几秒）。
- *   **绝不能**在泵 `usb_host_lib_handle_events()` 的那个任务里做 —— 那会把 USB 主机库的
+ * 只允许在 usb_action_task 里调用（里面对 AudioControl 的整定会阻塞若干毫秒到几秒）。
+ *   绝不能在泵 `usb_host_lib_handle_events()` 的那个任务里做 —— 那会把 USB 主机库的
  *   设备状态机一起堵死，控制传输永远完不成（真机就是这么崩的，见文件头的说明）。
  */
 static esp_err_t open_speaker(uint8_t addr, uint8_t iface)
@@ -306,12 +287,12 @@ static esp_err_t open_speaker(uint8_t addr, uint8_t iface)
     }
 
     /*
-     * 挑 alt：条件只有三条 —— **2ch + 支持 48 kHz**，位深**16 优先**（最省带宽/CPU），
+     * 挑 alt：条件只有三条 —— 2ch + 支持 48 kHz，位深16 优先（最省带宽/CPU），
      * 设备只有 24/32 bit 的 alt 也接受（我们负责把 16-bit PCM 扩宽）。
      * `uac_host_device_start()` 内部会按 (channels, bit_resolution, sample_freq) 自己挑 alt。
      */
     /*
-     * 选择顺序 = **24 → 16 → 32**（需求："先做判断，支持 24bit 就以 24bit 输出，
+     * 选择顺序 = 24 → 16 → 32（需求："先做判断，支持 24bit 就以 24bit 输出，
      * 不支持就回退到声卡默认"）。24 优先是因为绝大多数 UAC 声卡/耳机接收器都把它当
      * 主档位；没有 24 就退 16（最省），再没有就 32。都挑不到才判不可用。
      */
@@ -376,29 +357,9 @@ static esp_err_t open_speaker(uint8_t addr, uint8_t iface)
     return ESP_OK;
 }
 
-/* ------------------------------------------------------------------ 任务 */
+/* 任务 */
 
-/* ------------------------------------------------------------------ 任务
- *
- * ⚠⚠ **必须两个任务**，这是真机踩过的坑（2026-10-21）：
- *
- *   最初版只有一个任务：先 `usb_host_lib_handle_events(0, ...)` 顺手泵一下，
- *   再从这个队列取"开设备"的动作、**就地**调 `uac_host_device_open/start`。
- *   结果：open 里对 AudioControl 的整定（读 volume range 之类）一直等到 5 s 超时，
- *   而这 5 s 里**没人泵 USB Host 库事件** —— 主机库的设备状态机正是靠
- *   `usb_host_lib_handle_events()` 前进的，于是控制传输永远完不成：
- *
- *     E uac-host: Control Transfer Timeout
- *     E USB HOST: Get EP handle error: ESP_ERR_INVALID_ARG   ← EP0 没有 EP handle，HALT 必然失败
- *     E uac-host: Unable to submit control transfer          ← 上一个还挂在 in-flight
- *     E uac-host: uac_host_device_start failed: ESP_ERR_NOT_FINISHED
- *     assert failed: usbh_dev_close usbh.c:1334 (num_ctrl_xfers_inflight == 0)
- *
- *   正确结构（与 `usb_host_uac` 官方 audio_player 例程一致）：
- *     usb_lib_task    —— 只做 `usb_host_install()` + 阻塞式 `usb_host_lib_handle_events()`，
- *                        **绝不在里面做任何会阻塞的动作**；
- *     usb_action_task —— 装 UAC 驱动、收事件、open/close/push。会阻塞的活全在这里。
- * -------------------------------------------------------------------------*/
+/* USB 事件泵和设备操作须分任务，打开设备时仍需处理主机事件。 */
 
 /* 只泵 USB Host 库事件（枚举 / 设备插拔 / 总线状态都靠它推进） */
 static void usb_lib_task(void *arg)
@@ -486,7 +447,7 @@ static void usb_action_task(void *arg)
     }
 }
 
-/* ------------------------------------------------------------------ 对外 API */
+/* 对外 API */
 
 esp_err_t usb_audio_init(void)
 {
@@ -538,7 +499,7 @@ int usb_audio_bit_depth(void)
 
 /*
  * 把 16-bit 交错 PCM 扩成设备的 subframe 宽度（2=原样 / 3=24bit / 4=32bit）。
- * 24/32 位按**左对齐**：样本的 16 位放在高 16 位、低位补 0（这是 UAC 的通行做法，
+ * 24/32 位按左对齐：样本的 16 位放在高 16 位、低位补 0（这是 UAC 的通行做法，
  * Windows/macOS 把 16-bit 送进 24-bit 端点时也是这么补的）。
  * 逐字节读，避免 (int16_t*) 强转带来的对齐问题（pcm 来自 ringbuf，不保证 2 字节对齐）。
  */
@@ -607,7 +568,7 @@ esp_err_t usb_audio_write(const void *pcm, size_t bytes, uint32_t timeout_ms)
 
         if (err == ESP_ERR_INVALID_STATE) {
             /*
-             * ★ 只有这一个错误码代表"设备真的不在了"（接口状态不再是 ACTIVE）。
+             * 只有这一个错误码代表"设备真的不在了"（接口状态不再是 ACTIVE）。
              *   立刻标记不可用 + 通知上层（audio_service 会把路由切回板载）。
              */
             if (s_ready) {
@@ -619,8 +580,8 @@ esp_err_t usb_audio_write(const void *pcm, size_t bytes, uint32_t timeout_ms)
         }
         if (err != ESP_OK) {
             /*
-             * ⚠ ESP_FAIL 是**环形缓冲满**（`_ring_buffer_push` 的 xRingbufferSend 失败），
-             *   **不是**拔出！这种情况只丢这一小块，绝不能切路由 ——
+             * ESP_FAIL 是环形缓冲满（`_ring_buffer_push` 的 xRingbufferSend 失败），
+             *   不是拔出！这种情况只丢这一小块，绝不能切路由 ——
              *   否则"USB 播放中偶尔抖一下"就会莫名其妙跳回扬声器。
              *   分块已经让这种情况很少见；真碰上就等下块再写。
              */

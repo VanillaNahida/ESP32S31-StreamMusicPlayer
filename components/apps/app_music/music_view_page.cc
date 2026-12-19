@@ -1,6 +1,4 @@
-/*
- * music_view_page.cc —— 播放器页的**布局骨架**（视图层）
- */
+/* music_view_page.cc —— 播放器页的布局骨架（视图层） */
 #include "music_view_player.h"
 
 #include <stdio.h>
@@ -40,26 +38,12 @@ static const char *TAG = "app_music";
 #define COVER_W       D_X(210)
 #define COVER_H       D_Y(210)
 #define COVER_R       D_Y(18)
-/*
- * 内置默认封面（assets/default_black_vinyl_record.png）的两个尺寸 —— **别再合成一个宏**。
- *
- *   COVER_BMP_SIDE  = 烘进 flash 的那张位图**本身的**边长，是**数据布局**的一部分：
- *                     header.w/h/stride 与"alpha 平面从 w*h*2 开始"都按它算。
- *                     改它必须重烘 .bin（assets/cover/photos.txt + gen_photo.py），
- *                     否则每行按错的跨距去读 → 整张图越读越偏，看着就是"斜切/错位"
- *                     （2026-11-24 踩过：把显示尺寸宏改小 3 px 就中招）。
- *   COVER_DEF_SIDE  = 显示边长（卡片 210，这里留边距）。它**只影响绘制**：
- *                     小于位图时由 lv_image 的 CONTAIN 等比缩到方框里，随便调。
- *
- * 188 这个数不是拍的：位图是"源图 488x459 补透明边凑成 488x488 后缩到 188"，
- * 唱片在源图里直径 ≈449 px，所以屏上直径 ≈449*188/488 ≈ 173 px —— 与上一版
- * （176 方图居中裁）的 172 px 一致：**大小/位置不变，但左右不再被裁**。
- */
+/* 区分封面位图原始尺寸和显示尺寸，前者决定像素寻址。 */
 #define COVER_BMP_SIDE  188
 #define COVER_DEF_SIDE  188
 
 /*
- * 占位卡片的底色：**浅粉灰**（#EDE9EB，用户定的一版；唱片四周的透明区就透出它）。
+ * 占位卡片的底色：浅粉灰（#EDE9EB，用户定的一版；唱片四周的透明区就透出它）。
  * 沿革：设计稿是斜向蓝渐变 → 试过深黑 #0A0A0C → 现在是浅粉灰（当"唱片套"底色）。
  */
 #define C_COVER_BG     lv_color_hex(0xEDE9EB)   /* #EDE9EB */
@@ -88,7 +72,7 @@ static const char *TAG = "app_music";
 
 #define TIMES_Y       D_Y(397)
 /*
- * 控制排图标中心线：434 → **422**（2026-11 用户："下方控制按钮水平位置太靠屏幕下边界，
+ * 控制排图标中心线：434 → 422（2026-11 用户："下方控制按钮水平位置太靠屏幕下边界，
  * 请往上调整一点"）。44 px 命中区的下沿因此从 456 抬到 444，离屏底留出 36 px，
  * 与上方时间行（397..417）也仍然不重叠（控制排的 x 从 119 起，时间只占两头）。
  */
@@ -111,15 +95,14 @@ static const char *TAG = "app_music";
 
 /* 渠道胶囊的平台色见 music_view_player.h 的 MUSIC_SRC_COLOR_*（两处共用一份） */
 
-/* 控制排最左边那个按钮（原来的 ⓘ"歌曲信息"）→ 打开"播放器设置"弹窗。
- * 需求（2026-11 用户）：点开是一个设置面板，里面放 FFT 开关与"歌曲信息"入口。 */
+/* 控制栏左侧打开播放器设置。 */
 static void info_btn_clicked(lv_event_t *e)
 {
     (void)e;
     music_menu_open();
 }
 
-/* ================================================================ 左栏：封面 */
+/* 左栏：封面 */
 
 /*
  * 内置默认封面（构建时烘进 flash 的 RGB565A8 像素，见 app_music/CMakeLists.txt 的
@@ -171,12 +154,7 @@ static void build_cover_view(lv_obj_t *parent)
      * 没有真封面时它就是黑胶唱片四周的底色（唱片位图四周是透明的）。 */
     lv_obj_set_style_bg_color(cover, C_COVER_BG, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(cover, LV_OPA_COVER, LV_PART_MAIN);
-    /*
-     * ★ 圆角靠 clip_corner 裁**子对象**：lv_image 自己身上的 radius 样式不会裁图
-     *   （LVGL 只按对象矩形贴图，圆角是背景/边框的事）。真封面和内置默认封面都是
-     *   它的子对象，于是两者拿到的是**同一半径、同一条裁切路径** ——
-     *   用户要求的"一模一样的圆角效果"就这么保证的（2026-11）。
-     */
+    /* 由父容器的 clip_corner 裁切封面，图片自身的圆角样式只影响背景和边框。 */
     lv_obj_set_style_clip_corner(cover, true, LV_PART_MAIN);
     /* 投影：设计稿 feDropShadow dy=12 stdDev=14 / 45% —— LVGL 的 shadow_width 是
      * 模糊直径，所以取 2×14。阴影只在重绘时算，封面是静态对象，不吃每帧开销。 */
@@ -205,16 +183,7 @@ static void build_cover_view(lv_obj_t *parent)
     lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(img, LV_OBJ_FLAG_HIDDEN);
 
-    /*
-     * 封面左下角那个**很小的半透明圆角胶囊**：渠道指示。
-     *
-     * 需求（2026-11 用户）："歌曲专辑封面上不要有任何文字，仅允许歌曲专辑封面左下角有
-     * 一个很小的圆形半透明胶囊标签的渠道指示：本地播放 / QQ音乐 / 网易云，每个胶囊
-     * 按不同平台的主题色显示对应的颜色"。
-     *   - 文案与底色由 music_view_player_apply_src_badge() 按当前音源刷（幂等）；
-     *   - 尺寸 LV_SIZE_CONTENT + 圆角 LV_RADIUS_CIRCLE = 胶囊；白字 16 px 是项目里
-     *     最小的中文字号，配上 8/2 的内边距就是"很小"的那一档。
-     */
+    /* 音源标签叠在封面左下角。 */
     lv_obj_t *badge = lv_obj_create(cover);
     lv_obj_remove_style_all(badge);
     lv_obj_set_size(badge, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -239,7 +208,7 @@ static void build_cover_view(lv_obj_t *parent)
     music_view_player_bind_cover(cover, img, def);
 }
 
-/* ================================================================ 右栏：歌词区 */
+/* 右栏：歌词区 */
 
 static void build_lyric_view(lv_obj_t *parent)
 {
@@ -251,10 +220,7 @@ static void build_lyric_view(lv_obj_t *parent)
     lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE);
 
-    /*
-     * 提示行：[转圈] [文字]，整体在框里居中。
-     * 需求（2026-10）：缓冲时只写一行"缓冲中…"看着像卡死，要**转圈 + 速度**。
-     */
+    /* 加载动画和提示文字整体居中。 */
     lv_obj_t *hint_row = lv_obj_create(box);
     lv_obj_remove_style_all(hint_row);
     lv_obj_set_size(hint_row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -303,7 +269,7 @@ static void build_lyric_view(lv_obj_t *parent)
     music_view_player_lyric_apply_mode();
 }
 
-/* ================================================================ 底部：进度 + 控制排 */
+/* 底部：进度 + 控制排 */
 
 static void build_seek(lv_obj_t *parent)
 {
@@ -475,13 +441,13 @@ static void build_controls(lv_obj_t *parent)
      * ⑧ 输出设备选择：图标跟着当前输出走（扬声器/蓝牙/静音）。
      *   点   = 打开选择弹窗
      *   长按 = 直接跳到"设置 → 蓝牙"（要连耳机时少点两下）
-     * ★ 短按用 SHORT_CLICKED 的理由见 music_view_output.h。
+     * 短按用 SHORT_CLICKED 的理由见 music_view_output.h。
      */
     lv_obj_t *out_btn = music_view_output_make_btn(parent);
     place_ctl(out_btn, CTL_OUT_X, CTL_Y);
 }
 
-/* ================================================================ 整页 */
+/* 整页 */
 
 lv_obj_t *music_view_player_build(void)
 {
@@ -492,7 +458,7 @@ lv_obj_t *music_view_player_build(void)
     ui_screen_apply_default_bg(scr);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     /*
-     * 本页是**绝对坐标版式**（照设计稿排），所以屏幕不再留 padding：
+     * 本页是绝对坐标版式（照设计稿排），所以屏幕不再留 padding：
      * 位置一律按 800x480 参考坐标写，经 D_X/D_Y 换算。
      */
     lv_obj_set_style_pad_all(scr, 0, LV_PART_MAIN);
@@ -525,7 +491,7 @@ lv_obj_t *music_view_player_build(void)
     lv_obj_set_style_text_font(title, UI_FONT_TEXT, LV_PART_MAIN);
     lv_obj_set_style_text_color(title, C_WHITE, LV_PART_MAIN);
     /*
-     * 歌名：**不换行、过长就横向跑马灯**（2026-11 用户）。
+     * 歌名：不换行、过长就横向跑马灯（2026-11 用户）。
      *   - 宽度固定成 TEXT_W（封面下方那一条），LVGL 只在文本超宽时才起动画；
      *   - 换曲换成短歌名时 lv_label_set_text 会重算尺寸、动画自动停（lv_label.c 里
      *     hor_anim 为 false 就 lv_anim_delete）。
@@ -539,7 +505,7 @@ lv_obj_t *music_view_player_build(void)
     lv_obj_set_style_text_color(artist, C_WHITE, LV_PART_MAIN);
     lv_obj_set_style_text_opa(artist, LV_OPA_60, LV_PART_MAIN);
     /*
-     * 歌手：**不换行、过长横向跑马灯，并固定单行高度**（2026-12 用户）。
+     * 歌手：不换行、过长横向跑马灯，并固定单行高度（2026-12 用户）。
      *
      * 不能继续用 LV_LABEL_LONG_DOT：DOTS 只有在"高度已经被限制"时才截断，
      * 这里的 artist 没有固定高度，长歌手名会自己长成多行（y=336 往下一直长），
@@ -554,7 +520,7 @@ lv_obj_t *music_view_player_build(void)
     lv_obj_set_style_anim_duration(artist, lv_anim_speed_clamped(40, 1200, 10000),
                                    LV_PART_MAIN);
 
-    /* ★ 必须登记进控件表：换曲时 set_now_playing() 要靠它刷新
+    /* 必须登记进控件表：换曲时 set_now_playing() 要靠它刷新
      * （漏绑的表现是"首次进页面正常、之后换曲标题不动"）。 */
     music_view_player_bind_now_playing(title, artist);
 
@@ -581,7 +547,7 @@ lv_obj_t *music_view_player_build(void)
     /*
      * FFT 频谱柱（可选功能，设置弹窗里开关）：设计稿没有这一块，
      * 所以只在"歌词区与进度条之间那 38 px"里画，关掉时整块隐藏。
-     * ★ 必须建在 seek 之前 —— 右栏是绝对坐标，但对象顺序仍是 z 序。
+     * 必须建在 seek 之前 —— 右栏是绝对坐标，但对象顺序仍是 z 序。
      */
     lv_obj_t *spec = lv_obj_create(scr);
     lv_obj_remove_style_all(spec);
@@ -602,7 +568,7 @@ lv_obj_t *music_view_player_build(void)
 
     /*
      * 进播放器页时的封面：
-     *   1) 已经有解好的封面（PSRAM 里留着，见音乐页销毁处的说明）→ **直接贴回来**；
+     *   1) 已经有解好的封面（PSRAM 里留着，见音乐页销毁处的说明）→ 直接贴回来；
      *   2) 还没有（开机恢复的曲目：start_track_at 排了队但没走起播流程）→ 补排一次解码。
      */
     if (music_cover_have_pixels()) {

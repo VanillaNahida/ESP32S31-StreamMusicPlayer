@@ -1,21 +1,4 @@
-/*
- * gallery_decode.cc —— 图库：解码工作线程
- *
- * 为什么必须有独立线程：一张 4000x3000 的 JPEG 软解要几百毫秒（media_meta 的
- * esp_new_jpeg 路径），在 LVGL 任务里做就是"整屏卡住"。所以：
- *
- *   LVGL 任务                     工作线程（core 0）
- *   gallery_decode_request(i) ──►  s_req_seq++ / 记下路径
- *   （50 ms 轮询）                decode: 静图 -> RGB565（PSRAM）
- *   gallery_decode_take(i) ◄────  结果放进 s_done_*
- *
- * 只保留**最新一次**请求：连续快速翻页时旧的那张解完直接丢掉（take 里比对 seq），
- * 不会排队把用户甩在后面。
- *
- * 静图走 media_meta_image_file_rgb565()（按魔数分派 JPEG/PNG，与封面同一套解码器）；
- * GIF 不在这里解 —— lv_gif 需要**原始字节**自己逐帧解，所以这里只把文件读进 PSRAM
- * 交给 view。
- */
+/* 后台解码图库图片，界面更新交给 LVGL 任务。 */
 #include "gallery_internal.h"
 
 #include <stdio.h>
@@ -168,7 +151,7 @@ static void decode_task(void *arg)
         gallery_image_size(path, kind, &ow, &oh);
 
         /*
-         * 文件大小/修改时间只在这里 stat 一次（扫描阶段**不** stat，那是 O(N²)，
+         * 文件大小/修改时间只在这里 stat 一次（扫描阶段不 stat，那是 O(N²)，
          * 见 gallery_scan.cc 的长注释）。反正这张图马上要打开，多这一次可以忽略。
          */
         uint32_t fsize = 0;

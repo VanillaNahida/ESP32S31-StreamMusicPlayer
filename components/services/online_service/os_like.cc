@@ -1,29 +1,4 @@
-/*
- * os_like.cc —— 红心收藏（"我喜欢的音乐"）
- *
- * 端点（都在自建 NeteaseCloudMusicApiEnhanced 上，见 os_state.h 的接口一览）：
- *   GET /like?id=<歌曲id>&like=true|false    加 / 取消喜欢（**必须登录**）
- *   GET /likelist?uid=<uid>                  "我喜欢"歌单的全部歌曲 id
- *                                            → {"ids":[186016,…],"checkPoint":…,"code":200}
- *   GET /song/like/check?ids=<id>[,…]        单曲是否已喜欢（本模块没用，留作对照）
- *
- * ★ 线上实测（2026-11，Bearer 新 key）—— 决定了下面的错误判读：
- *   - 不带 cookie：/like → HTTP 500 {"songs":[],"playlistId":…,"code":500}（服务端自己炸）；
- *     /likelist → HTTP 200 {"ids":[],…,"code":200}（游客，**空表不报错**）；
- *     /song/like/check → 200 {"code":400}；
- *   - 带一个假的 MUSIC_U：三个接口统一 **HTTP 301 {"msg":"需要登录","code":301"}**。
- *   ⇒ http_get_hops() 对非 200 **一律丢 body**（只留 ESP_ERR_INVALID_RESPONSE），
- *     所以这里分不出 301 与 500，只能靠"调用前先问 online_netease_logged_in()"把
- *     "没登录"挡在外面；cookie 过期则表现为一次普通失败（上层提示重试）。
- *
- * ★ uid 为什么要落 NVS：/likelist 必填 uid，而它只能从 /user/account 的
- *   profile.userId 拿到。昵称已经这么存了（NVS_KEY_NICK），uid 照做 —— 否则每次开机
- *   都得先打一次 /user/account 才能收藏，而"红心"是点一下就要有反应的操作。
- *
- * ★ 列表按 **uint64_t** 存：网易云的 id 已经出现 >2^32 的（10 位数），cJSON 的
- *   valueint 是 32 位会溢出，所以统一走 os_json_id_str() 转字符串再 strtoull()。
- *   排序 + 去重之后二分，1 万首收藏也只占 80 KB（PSRAM）。
- */
+/* 管理在线歌曲收藏状态。 */
 #include "internal/os_api.h"
 #include "internal/os_json.h"
 #include "internal/os_state.h"
@@ -40,7 +15,7 @@
 
 static const char *TAG = "online";
 
-/* ------------------------------------------------------------------ uid */
+/* uid */
 
 static char s_uid[24];
 static bool s_uid_loaded;
@@ -93,7 +68,7 @@ esp_err_t online_netease_uid_set(const char *uid)
     return err;
 }
 
-/* ------------------------------------------------------------------ 红心 */
+/* 红心 */
 
 esp_err_t online_netease_like(const char *song_id, bool like)
 {
@@ -248,7 +223,7 @@ bool online_netease_liked_has(const uint64_t *ids, size_t n, const char *song_id
 
 /* ---------------------------------------------------------------- 最近收藏的那首
  *
- * 「我喜欢的音乐」歌单卡片的封面要显示**最新收藏**的那首歌（2026-11 用户），
+ * 「我喜欢的音乐」歌单卡片的封面要显示最新收藏的那首歌（2026-11 用户），
  * 而歌单列表第一首通常是「最早收藏」的那一首，所以收藏成功时在这里记一份。
  * 记录落 NVS（key 'lkcov'），重启后仍能用；值是一个短字符串：
  *     <src>,<id>,<cover_url>

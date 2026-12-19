@@ -1,19 +1,4 @@
-/*
- * music_player_bg.cc —— 播放器页背景图
- *
- * 需求（2026-10 用户）："将 assets/player_background.jpg 作为播放器背景图"。
- *
- * 做法与首页背景（ui_core/ui_home_bg.cc）保持一致，理由也一样：
- *   1. 图当 screen 的 bg_image（原尺寸居中 = 满屏），不额外建铺满屏幕的对象；
- *   2. 压暗烘进像素：播放器页左封面、右歌词/标题都是浅色，背景太亮会看不清。
- *      解码完在 PSRAM 里一次性乘上暗化系数，之后只做普通 RGB565 贴图，
- *      不再用 bg_image_recolor_opa（那会让 LVGL 每帧走 recolor_only()）；
- *   3. 800x480 JPEG 软解要几百毫秒 → 后台任务（core 0）解，解完持 LVGL 锁贴；
- *      像素缓冲常驻 PSRAM（约 770 KB），进页面不再重解。
- *
- * 与本文件同目录的 music_cover.cc 是"专辑封面"（每首歌不同、会换），
- * 两者不要混：那个是可变的，这个是页面墙纸。
- */
+/* 播放器背景绘制。 */
 #include "music_player_bg.h"
 
 #include <stdlib.h>

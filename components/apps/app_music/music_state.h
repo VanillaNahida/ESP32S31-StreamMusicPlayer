@@ -1,22 +1,4 @@
-/*
- * music_state.h —— 音乐 APP 的**共享状态**（拆分重构后唯一的一份 static 状态）
- *
- * 这个头文件是 app_music.cc（3619 行）拆成多文件后"谁都不能再各自留一份 static"的落点：
- *   - **只装数据**（POD）：曲目与时间轴、进度记忆、在线队列句柄、看门狗与重试计数、
- *     seek/缓冲时序标志、事件中转标志、封面像素与描述符（跨线程，保持 volatile）；
- *   - **零依赖**：只 include <stddef.h>/<stdint.h>/<stdbool.h>，不 include lvgl.h，
- *     也不 include 任何服务头 —— online_song_t 是**匿名结构 typedef**（online_service.h:52），
- *     无法前置声明，所以这里存 `const void *`，由 music_online 自己解引用。
- *   - **不含 UI 控件指针**：播放器页/本地页的 lv_obj_t*、lv_timer_t*、弹窗句柄都在各自的
- *     视图与封面模块内部（music_view_internal.h / music_output_view.cc / music_cover.cc），
- *     结构上消灭"业务模块误删定时器、误写已销毁对象"的可能。
- *
- * 写入口径（拆分时刻意保留的粗粒度迁移函数，不做逐字段 setter）：
- *   - `music_state_begin_local()` / `music_state_begin_online()` / `music_state_begin_none()`
- *   - `music_state_leave_online()`（切回本地队列时清在线残留）
- *   - 其余字段由 owner 模块直接读写（music_player 是时间轴与看门狗的 owner，
- *     music_online 是在线队列与准备标志的 owner，music_cover 是封面跨线程标志的 owner）。
- */
+/* 音乐应用内部状态，由 LVGL 任务管理。 */
 #pragma once
 
 #include <stddef.h>
@@ -46,7 +28,7 @@ typedef enum {
 } music_play_mode_t;
 
 typedef struct {
-    /* ---------------------------------------------------------- 曲目与时间轴 */
+    /* 曲目与时间轴 */
     int      index;                                   /* 当前曲目下标（-1 = 无） */
     char     track_path[MUSIC_TRACK_PATH_MAX];        /* 真正在播的路径（也是 NVS 进度键） */
     uint32_t elapsed_ms;                              /* 已播毫秒（只在真出声时累加） */
@@ -59,13 +41,13 @@ typedef struct {
     int      save_ticks;                              /* 进度落盘节流计数（10 tick = 5 s） */
     int      resume_wait;                             /* 等码率的 tick 计数（12 tick 超时） */
 
-    /* ---------------------------------------------------------- 播放来源 */
+    /* 播放来源 */
     bool     on_mode;                                 /* 当前队列是否来自在线歌单 */
     char     on_stream[MUSIC_STREAM_MAX];             /* 待播地址（https 流 / 下载缓存路径） */
     bool     on_stream_local;                         /* true = 下载兜底（当本地文件播） */
     uint32_t on_dur_ms;                               /* 在线总时长（估出来的，0=未知） */
 
-    /* ---------------------------------------------------------- 在线准备（跨线程） */
+    /* 在线准备（跨线程） */
     volatile int  on_req;                             /* 待准备的曲目下标（-1 = 无） */
     volatile bool on_busy;                            /* 准备线程占用中 */
     bool     on_ready;                                /* 准备完成，等 LVGL 任务起播（最后置位） */
@@ -77,15 +59,15 @@ typedef struct {
     const void *on_songs;                             /* 当前在线队列数组（online_song_t*，见文件头说明） */
     size_t   on_count;
     const void *on_owned;                             /* 托管中、等换队列时释放的旧在线队列 */
-    /* 在线封面/歌词的**内存缓冲**（PSRAM，不落 SD）。
-     * 归属规则：music_online 的工作线程写入新分配；**只有 LVGL 任务释放**
+    /* 在线封面/歌词的内存缓冲（PSRAM，不落 SD）。
+     * 归属规则：music_online 的工作线程写入新分配；只有 LVGL 任务释放
      * （起播时转移给封面解码请求 / 解析完歌词后 free；换歌 / 退页丢弃未消费的 ready 时 free）。 */
     uint8_t *on_cover_data;
     size_t   on_cover_len;
     char    *on_lrc_data;
     size_t   on_lrc_len;
 
-    /* ---------------------------------------------------------- 看门狗 / 重刷 / 续播 */
+    /* 看门狗 / 重刷 / 续播 */
     int      stall_ticks;                             /* 无 PCM 连续 tick 数 */
     int      stall_kicks;                             /* 本首踢管线次数（上限 3） */
     int      url_retry;                               /* 本首地址重刷次数（上限 2） */
@@ -94,14 +76,14 @@ typedef struct {
     int      on_resume_wait;                          /* 等"总长 + 时长"就绪的 tick 计数 */
     int      fail_streak;                             /* 连续播放失败次数（3 次停下） */
 
-    /* ---------------------------------------------------------- 缓冲 / seek 时序 */
+    /* 缓冲 / seek 时序 */
     bool     buf_show;                                /* 正在显示"缓冲中"提示 */
     bool     seek_buf_pending;                        /* 这次缓冲是拖动定位引起的 */
     int      seek_landing_wait;                       /* 落点核对剩余 tick（10 次） */
     bool     seek_in_flight;                          /* seek 进行中（看门狗别误判） */
     int      seek_inflight_n;                         /* seek 无 PCM 计数（上限 20 s/500 ms） */
 
-    /* ---------------------------------------------------------- 事件中转（跨任务） */
+    /* 事件中转（跨任务） */
     volatile bool advance_req;                        /* 播完 → 换曲请求 */
     volatile bool err_req;                            /* 出错请求 */
     volatile int  media_cmd;                          /* 蓝牙媒体键（1–5，0 = 无） */
@@ -125,7 +107,7 @@ typedef struct {
 
     /* ---------------------------------------------------------- 封面（跨线程产权在 music_cover.cc）
      *
-     * 像素与描述符**故意与页面生命周期错位**：页面销毁时不释放（下次进页直接贴回），
+     * 像素与描述符故意与页面生命周期错位：页面销毁时不释放（下次进页直接贴回），
      * 真换曲时才由 cover_show(NULL,0,0) 释放。释放顺序不可改：
      * 先摘 lv_image 的 src → 再 free 描述符 → 最后 free 像素。 */
     void *cover_dsc;                                  /* lv_image_dsc_t*（堆上，每张新分配） */
@@ -140,7 +122,7 @@ typedef struct {
 
     /*
      * 封面主色（0xRRGGBB，0 = 没有封面 / 纯黑白灰 → 用默认蔚蓝）。
-     * 由**解码线程**在解出像素后写（music_theme_rgb_from_cover），
+     * 由解码线程在解出像素后写（music_theme_rgb_from_cover），
      * LVGL 侧只读（music_theme_accent_rgb），换曲释放封面时清零。
      * 写入点必须在"像素已就绪"之后、cover_ready 之前 —— 否则 UI 会先看到
      * 新封面配旧主题色（下一 tick 才对齐，肉眼可见的一下跳色）。
@@ -153,20 +135,20 @@ extern music_state_t g_music_state;
 
 music_state_t *music_state(void);
 
-/* ------------------------------------------------------------------ 迁移函数 */
+/* 迁移函数 */
 
-/* 起播一首**本地**曲目：摆下标/路径/续播位置与时间轴，并清掉 seek 与节流计数。
+/* 起播一首本地曲目：摆下标/路径/续播位置与时间轴，并清掉 seek 与节流计数。
  * 不动 UI（那是视图的事），也不动在线队列（由 music_state_leave_online 负责）。 */
 void music_state_begin_local(music_state_t *st, int idx, const char *path, uint32_t resume_ms);
 
-/* 起播一首**在线**曲目：时间轴归零、看门狗计数清零、记住真正要播的地址。 */
+/* 起播一首在线曲目：时间轴归零、看门狗计数清零、记住真正要播的地址。 */
 void music_state_begin_online(music_state_t *st, int idx, const char *uri, uint32_t dur_ms);
 
 /* 切回本地 / 停止播放：下标清空（-1）。 */
 void music_state_begin_none(music_state_t *st);
 
 /* 切回本地队列：清掉"在线队列"的任何残留计数（地址重刷 / 断点续播 / 提前结束）。
- * 注意**不**释放封面/歌词缓冲 —— 那要走 music_online_discard_ready()。 */
+ * 注意不释放封面/歌词缓冲 —— 那要走 music_online_discard_ready()。 */
 void music_state_leave_online(music_state_t *st);
 
 /* 拖动定位 / 续播定位刚刚受理：复位看门狗计数并把时间轴对齐到目标时刻。 */

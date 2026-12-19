@@ -1,26 +1,4 @@
-/*
- * camera_service.h —— 板载 DVP 摄像头服务（预览 + 拍照）
- *
- * 职责：
- *   1) 通过 esp_board_manager 的 camera 设备初始化 esp_video（自动识别
- *      OV3660 / SC101IOT），把 sensor 切到 **640x480 YUV422**；
- *   2) 后台任务持续 DQBUF，把 YUYV/UYVY 转成 RGB565 供 LVGL 预览
- *      （转换在 core 0 的工作任务里做，绝不在 LVGL 任务里做）；
- *   3) 按 App 的请求，把当前帧用 esp_new_jpeg 编码成 640x480 的 JPG，
- *      写到调用方给的目录（相机 App 传 /sdcard/camera）。
- *
- * 线程/内存约定：
- *   - 本服务自己起任务（core 0），对外接口可以在 LVGL 任务调用，但
- *     camera_service_start()/stop() 会阻塞（stop 最多等 5 s），不要在
- *     高频路径里调；
- *   - 预览缓冲是两块 PSRAM 的 RGB565（2 × 640×480×2 B），双缓冲交替发布；
- *   - 拍照结果通过队列交回 UI，服务不直接调用 LVGL。
- *
- * 为什么用 640x480 YUV 而不是 sensor 的 JPEG 输出：
- *   OV3660 有硬件 JPEG 档，但 SC101IOT 只有 YUV422；本板两种模组都可能装，
- *   统一走 YUV → esp_new_jpeg 软件编码，两条硬件路径行为一致，也保证输出
- *   就是 640x480 的 JPG（sensor JPEG 的 DHT/尺寸还依赖具体档位）。
- */
+/* 相机服务提供 RGB565 预览和 JPEG 拍照，界面通过服务接口访问帧。 */
 #pragma once
 
 #include <stdbool.h>
@@ -50,7 +28,7 @@ typedef struct {
 } camera_snapshot_result_t;
 
 /*
- * 启动/停止。start() 只负责分配缓冲并拉起工作任务，**不等 sensor 出图**；
+ * 启动/停止。start() 只负责分配缓冲并拉起工作任务，不等 sensor 出图；
  * 是否就绪看 camera_service_state()。重复调用是安全的。
  * stop() 会等任务退出、关闭 /dev/video 并 deinit 板级 camera 设备。
  */
@@ -69,7 +47,7 @@ int      camera_service_front(void);
 /*
  * 画面方向（sensor 级 VFLIP/HFLIP，预览与拍照同时生效）。
  *
- * 本板摄像头模组在结构上是**旋转 180°** 安装的：默认 VFLIP=1、HFLIP=1
+ * 本板摄像头模组在结构上是旋转 180° 安装的：默认 VFLIP=1、HFLIP=1
  * （两次翻转 = 180° 旋转），这样预览和 JPG 都是正的、不镜像。
  * 相机页面右上角的「上下 / 镜像」开关就是改这两个值；运行中切换会在下一帧生效。
  *

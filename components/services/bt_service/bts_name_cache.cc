@@ -17,16 +17,7 @@
 
 static const char *TAG = "bt_svc";   /* 与拆分前一致：日志里仍显示 bt_svc */
 
-/*
- * 设备名缓存（MAC → 名字）。
- *
- * 为什么要持久化：名字**只能**从 ESP_BT_AUDIO_EVENT_DEVICE_DISCOVERED 里拿到 ——
- * esp_bt_audio_event_connection_st_t 根本没有名字字段，组件也没给
- * read_remote_name 之类的接口（见 esp_bt_audio_classic.h）。于是
- * "开机自动连上次那台设备"这条路**永远**拿不到名字，bts_peer_name 只能退回 MAC，
- * 用户看到的就是"设备名变成 MAC 地址"。把扫描时拿到的名字按 MAC 存起来，
- * 连接/重启后再按 MAC 反查即可。
- */
+/* 按 MAC 持久化设备名，重连时可能收不到名称。 */
 #define NVS_NS_NAME      "bt_name"
 /*
  * NVS 键名上限 15 个字符（NVS_KEY_NAME_MAX_SIZE = 16，含结尾 0），
@@ -68,8 +59,8 @@ bool bts_name_is_real(const uint8_t bda[6], const char *name)
  * 枚举 bt_name 里的字符串键：返回实际拷进 keys 的条数（最多 cap 个），
  * *more 为真表示还有没装下的。
  *
- * ⚠ 迭代器不保证看得到同一次事务里**尚未 commit** 的写入，所以"腾地方"必须在
- * nvs_set_str **之前**做（见 bts_name_save 的顺序）。
+ * 迭代器不保证看得到同一次事务里尚未 commit 的写入，所以"腾地方"必须在
+ * nvs_set_str 之前做（见 bts_name_save 的顺序）。
  */
 static size_t bts_name_enum(nvs_handle_t h, char keys[][BT_NAME_KEY_LEN],
                             size_t cap, bool *more)
@@ -86,13 +77,7 @@ static size_t bts_name_enum(nvs_handle_t h, char keys[][BT_NAME_KEY_LEN],
     nvs_entry_info_t info;
     while (nvs_entry_info(it, &info) == ESP_OK) {
         if (n < cap) {
-            /*
-             * ⚠ 必须显式给出精度：`info.key` 是 `char[NVS_KEY_NAME_MAX_SIZE]`（16 字节，
-             *   NVS 键名上限 15 字符），而 keys[] 的每个元素只有 BT_NAME_KEY_LEN(13)。
-             *   直接 "%s" 会被 GCC 证明"最多写 16 字节进 13 字节"，在 -Werror 下直接
-             *   编译失败（真机踩过）。本命名空间里的键**只有我们自己写的 12 位十六进制**，
-             *   按 12 字节截断既安全又能让编译器证得出来。
-             */
+            /* 显式限制 NVS 键的复制长度。 */
             snprintf(keys[n], BT_NAME_KEY_LEN, "%.*s", BT_NAME_KEY_LEN - 1, info.key);
             n++;
         } else if (more) {

@@ -1,17 +1,4 @@
-/*
- * mm_image.cc —— 封面/图片解码：JPEG（esp_new_jpeg）与 PNG（官方 libpng）→ RGB565
- *
- * 从 media_meta.cc 拆出（拆分蓝图 docs/refactor/05_media_meta.md §6.2）：
- * 原 551–639（JPEG → RGB565）、1751–1948（全尺寸 → 缩放）。**纯搬迁**，
- * 注释随函数一起搬（"为什么不再用 esp_new_jpeg 的 scale"那段是真机踩过的坑）。
- *
- * ⚠⚠ 输出像素缓冲只能用 **jpeg_calloc_align** 分配（原 1894 / 1909 两处），
- *   因为释放端是 mm_cover_free() 的 **jpeg_free_align**。换成 malloc /
- *   heap_caps_malloc 就是堆损坏（蓝图 R2）。搬运时一个字都没动。
- *
- * 解码器在这里、容器解析在 mm_probe.cc / mm_id3.cc —— 拆开后"解不出来"与
- * "读不出来"能一眼区分。
- */
+/* 将 JPEG 和 PNG 解码为 RGB565。 */
 #include "internal/mm_image.h"
 
 #include <stdio.h>
@@ -27,7 +14,7 @@
 
 static const char *TAG = "media_meta";
 
-/* ---------------------------------------------------------- JPEG → RGB565 */
+/* JPEG → RGB565 */
 
 static int pick_div(int long_side, int max_dim)
 {
@@ -68,7 +55,7 @@ static esp_err_t jpeg_to_rgb565(const uint8_t *jpg, size_t jpg_len, int max_dim,
     if (sh < 8) sh = 8;
     if (div == 1) {
         /*
-         * ⚠ 千万别写成 sw = hdr.width —— esp_new_jpeg 要求 "设了的 scale" 必须是 8 的
+         * 千万别写成 sw = hdr.width —— esp_new_jpeg 要求 "设了的 scale" 必须是 8 的
          * 倍数，700 这种宽度会直接报
          *     E JPEG_DEC: After scale and clipper, width(700) isn't multiply of 8.
          * 然后整张图解不出来（真机日志里那张 700 宽的 jpg 就是这么挂的）。
@@ -171,23 +158,7 @@ static bool jpeg_sof_info(const uint8_t *d, size_t n, jpeg_sof_t *out)
     return false;
 }
 
-/* ============================ 大图 PNG：逐行解 + 边解边缩（图库专用）
- *
- * 原来的 PNG 路（mm_image_to_rgb565 的 png_image 简化 API）必须先把**整张**图按
- * 原始尺寸解成 RGB888 再降采样：
- *      1080x1920 截图 → 6.2 MB + 输出 4.1 MB ≈ 10 MB
- *      2000x3000     → 18 MB + 12 MB
- * PSRAM 只有 16 MB，于是真机日志里就是 decode failed (ESP_ERR_NO_MEM)。
- *
- * 这里换 libpng 的**逐行**接口 png_read_row()：常驻内存只有"一行 RGB" + 输出缓冲，
- * 每读满 div 行就按 div×div 块做盒式平均写出一行 RGB565 → 峰值 ≈ 最终输出（约 1 MB）。
- *
- * 只给图库用（mm_photo_file_rgb565）。封面/歌词那条路（mm_image_to_rgb565）**不动**：
- * 那边图都在 max_dim 附近、整解没问题，而且是被验证过的老路径。
- *
- * ⚠ 已知小瑕疵：最后一个输出列 / 最后一行若不满 div 个采样点，用固定除数 cnt 会让
- *   最右/最下一列略暗一格（照片上看不出来，不去为它加一份逐列计数）。
- */
+/* PNG 逐行解码并缩放，避免分配原图大小的 RGB888 缓冲。 */
 
 typedef struct {
     png_structp    png;
@@ -368,33 +339,11 @@ static esp_err_t png_stream_to_rgb565(const uint8_t *data, size_t len, int max_d
     return ESP_OK;
 }
 
-/* ============================================ 硬件 JPEG（S31 内置编解码器）
- *
- * S31 有**硬件** JPEG 解码器（soc_caps.h: SOC_JPEG_CODEC_SUPPORTED=1），走
- * esp_driver_jpeg（driver/jpeg_decode.h）+ 2DDMA 直接写 PSRAM。图库用它替掉软解的
- * esp_new_jpeg —— 软解一张 1080p 要几百毫秒 CPU，硬解是几十毫秒且几乎不占核。
- *
- * 四条硬约束（都在这块代码里处理，改之前先看懂）：
- *
- *  1. **输出缓冲必须缓存行对齐、长度也要对齐**，否则 jpeg_decoder_process() 直接
- *     ESP_ERR_INVALID_ARG（见 jpeg_decode.c 的 _check_buffer_alignment）。所以只能用
- *     jpeg_alloc_decoder_mem() 分配 —— 它按 MAX(PSRAM 缓存行, 16) 对齐，并回填实际长度。
- *     该缓冲是 heap_caps_aligned_calloc 出来的，**可以**用 media_meta_cover_free()
- *     （底层 jpeg_free_align → heap_caps_free）释放，与软解那条路同一套堆。
- *
- *  2. **4:2:0/4:2:2 的图会按 16 像素对齐渲染**（头文件明说），行跨距可能是
- *     align16(w)*2 而不是 w*2 —— 必须自己压紧，否则画面会斜（每行错开一截）。
- *
- *  3. **没有解码期缩放**：只能整张解。所以只用于输出 <= MM_HW_JPEG_MAX_OUT 的图；
- *     4000x3000 的照片整张 RGB565 要 24 MB，继续走软解那条带 scale 的路。
- *
- *  4. **缓存同步不用我们操心**：驱动内部对输入做 C2M 写回、对输出做 M2C 失效
- *     （jpeg_decode.c 的 esp_cache_msync 两处）。
- */
+/* S31 硬件 JPEG 解码通过 2DDMA 写入，注意缓冲对齐和实际行跨度。 */
 
 /*
  * 硬解输出上限 5 MB（≈2.4 MP）。取这个值是为了刚好装下最常见的
- * **1080x1920 手机截图**（align16 后 1088x1920 = 4.18 MB）；1600x1200 (3.8 MB)、
+ * 1080x1920 手机截图（align16 后 1088x1920 = 4.18 MB）；1600x1200 (3.8 MB)、
  * 1920x1080 (4.1 MB) 也都走硬解。再大（手机 12 MP 照片整张要 24 MB）整张解不下，
  * 交回软解 —— 那条路能在解码期按 1/2^n 缩。
  * 分配失败/硬解不支持时同样回落软解，不会把这张图变成"打不开"。
@@ -402,7 +351,7 @@ static esp_err_t png_stream_to_rgb565(const uint8_t *data, size_t len, int max_d
 #define MM_HW_JPEG_MAX_OUT (5u * 1024u * 1024u)
 
 /* RGB565 的元素顺序：用 IDF 官方测试用例的默认值（BGR）。
- * 如果真机上发现**红蓝互换**，把这里改成 JPEG_DEC_RGB_ELEMENT_ORDER_RGB 即可。 */
+ * 如果真机上发现红蓝互换，把这里改成 JPEG_DEC_RGB_ELEMENT_ORDER_RGB 即可。 */
 #define MM_HW_JPEG_RGB_ORDER JPEG_DEC_RGB_ELEMENT_ORDER_BGR
 
 /* 引擎句柄：懒创建、之后一直复用（只被解码工作线程访问，不需要锁）。
@@ -485,14 +434,14 @@ static bool hw_jpeg_to_rgb565(const uint8_t *jpg, size_t jpg_len,
 /* ==================================================== 大图（图库 App）：直接缩放解码
  *
  * 与封面那条路（mm_image_to_rgb565，先整张解再盒式降采样）的区别：
- *   封面最大也就 300~500 px，整解无所谓；而**手机照片 4000x3000** 整解要
- *   24 MB RGB565，直接 OOM。所以这条路对 JPEG 先用 **S31 硬件解码器**（输出 <= 4 MB
+ *   封面最大也就 300~500 px，整解无所谓；而手机照片 4000x3000 整解要
+ *   24 MB RGB565，直接 OOM。所以这条路对 JPEG 先用 S31 硬件解码器（输出 <= 4 MB
  *   时），装不下再用 esp_new_jpeg 自带的 scale（按 1/2^n 直接解到目标尺寸）。
  *
  * PNG 没有"解码期缩放"，仍走 mm_image_to_rgb565（它自己带 png bomb 防护）；
  * 实际使用里 PNG 多是截图，尺寸不会离谱。
  *
- * ⚠ 文件上限 12 MB：再大就是相机 RAW 级别，PSRAM 里塞不下整份。
+ * 文件上限 12 MB：再大就是相机 RAW 级别，PSRAM 里塞不下整份。
  */
 #define MM_PHOTO_FILE_MAX (12u * 1024u * 1024u)
 
@@ -594,18 +543,7 @@ esp_err_t mm_photo_file_rgb565(const char *path, int max_dim,
     return err;
 }
 
-/* ============================================================ 封面：全尺寸 → 缩放
- *
- * 为什么不再用 esp_new_jpeg 的 scale：
- *   它的 scale 必须是 8 的倍数、且最大 1/8，小图（例如 248x248 缩到 240）会直接报
- *   "The scaled width(248) should be greater than the minimum 1/8 scale width(250)"
- *   然后解码失败（封面就没了）。所以改成：
- *     1) 按原始尺寸解到一块**临时缓冲**（优先 PSRAM，16 字节对齐）；
- *     2) 自己做盒式平均（box filter）等比缩到 max_dim；
- *     3) 输出用 jpeg_calloc_align 分配，保证 media_meta_cover_free() 的语义不变。
- *   PNG 走官方 libpng 组件的简化 API（png_image）：先解成 RGB888 再**就地**压成
- *   RGB565（PNG_FORMAT_RGB，不要 alpha），之后与 JPEG 完全共用同一段降采样。
- */
+/* 先解码再缩放，绕开 JPEG 解码器对目标尺寸和比例的限制。 */
 esp_err_t mm_image_to_rgb565(const uint8_t *data, size_t len, int max_dim,
                              uint8_t **out_pixels, int *out_w, int *out_h)
 {
@@ -619,7 +557,7 @@ esp_err_t mm_image_to_rgb565(const uint8_t *data, size_t len, int max_dim,
 
     if (is_png) {
         /*
-         * 官方 libpng 组件的**简化 API**（png_image）：一次调用就把整张图解成
+         * 官方 libpng 组件的简化 API（png_image）：一次调用就把整张图解成
          * 想要的像素格式，不用自己写 read 回调、也不用 png_read_row 逐行搬。
          * 调色板 / 灰度 / 16 bit / 隔行扫描这些形态 libpng 会自己转换到目标格式。
          *
@@ -637,9 +575,9 @@ esp_err_t mm_image_to_rgb565(const uint8_t *data, size_t len, int max_dim,
         }
 
         /*
-         * begin_read 之后 IHDR 已经解出来，**先按尺寸挡掉畸形图再申请内存**：
+         * begin_read 之后 IHDR 已经解出来，先按尺寸挡掉畸形图再申请内存：
          * PNG 是高压缩格式，"文件只有几十 KB、解出来 8000x8000"（png bomb）
-         * 完全可能，而这条路和 JPEG 一样是按**原始尺寸**解进临时缓冲的。
+         * 完全可能，而这条路和 JPEG 一样是按原始尺寸解进临时缓冲的。
          * 封面最终只缩到 max_dim，比它大 8 倍以上的图再解也没有意义
          * （盒式 8:1 降采样已经把细节抹平了）。
          */
@@ -672,7 +610,7 @@ esp_err_t mm_image_to_rgb565(const uint8_t *data, size_t len, int max_dim,
         png_image_free(&img);   /* 成功时 finish_read 内部已清过，这里是空操作 */
 
         /*
-         * RGB888 → RGB565 little-endian，**就地压缩**：
+         * RGB888 → RGB565 little-endian，就地压缩：
          * 读第 3i..3i+2 字节、写第 2i..2i+1 字节。2i <= 3i 且 i 递增，
          * 被覆盖的永远是已经读完的数据，所以不用再要一块 w*h*2 的输出缓冲。
          * 位序与 JPEG 那条路（JPEG_PIXEL_FORMAT_RGB565_LE）完全一致。
@@ -691,7 +629,7 @@ esp_err_t mm_image_to_rgb565(const uint8_t *data, size_t len, int max_dim,
     } else {
         jpeg_dec_config_t cfg = DEFAULT_JPEG_DEC_CONFIG();
         cfg.output_type = JPEG_PIXEL_FORMAT_RGB565_LE;
-        cfg.scale.width  = 0;      /* ★ 不缩放：自己缩，绕开 1/8 限制 */
+        cfg.scale.width  = 0;      /* 不缩放：自己缩，绕开 1/8 限制 */
         cfg.scale.height = 0;
 
         jpeg_dec_handle_t dec = NULL;
@@ -737,7 +675,7 @@ esp_err_t mm_image_to_rgb565(const uint8_t *data, size_t len, int max_dim,
 
     const int long_side = (fw > fh) ? fw : fh;
     if (long_side <= max_dim) {
-        /* ★ 输出必须是 jpeg_calloc_align：释放端是 mm_cover_free() 的 jpeg_free_align */
+        /* 输出必须是 jpeg_calloc_align：释放端是 mm_cover_free() 的 jpeg_free_align */
         uint8_t *out = (uint8_t *)jpeg_calloc_align((size_t)fw * (size_t)fh * 2, 16);
         if (!out) {
             free(full);
@@ -753,7 +691,7 @@ esp_err_t mm_image_to_rgb565(const uint8_t *data, size_t len, int max_dim,
 
     const int dw = (fw >= fh) ? max_dim : (int)(((int64_t)fw * max_dim + fh / 2) / fh);
     const int dh = (fw >= fh) ? (int)(((int64_t)fh * max_dim + fw / 2) / fw) : max_dim;
-    /* ★ 同上：只能用 jpeg_calloc_align 分配 */
+    /* 同上：只能用 jpeg_calloc_align 分配 */
     uint8_t *out = (uint8_t *)jpeg_calloc_align((size_t)dw * (size_t)dh * 2, 16);
     if (!out) {
         free(full);

@@ -1,29 +1,4 @@
-/*
- * music_spectrum.cc —— 音频可视化（esp-dsp FFT 频谱条）
- *
- * 数据通路（三条线程各管一段，谁也不等谁）：
- *
- *   输出任务                    LVGL 任务（40 ms lv_timer）
- *   write_out() ──PCM──▶ 环形缓冲 ──▶ Hann 窗 ──▶ esp-dsp FFT ──▶ 归一化
- *                          (SPSC)                  (N=1024)        │
- *                                                                  ▼
- *                                    26 根频谱柱 ◀── 线性映射 ◀── log 幅度
- *                                                   + 对数频率分带
- *
- * 为什么要喂"最终 PCM"（48k/16bit/2ch）而不是解码器出来的原始数据：
- * 一来输出级的音量/ASRC 都在 write_out() 之前完成，这里看到的就是用户听到的；
- * 二来不管本地文件是什么采样率，进到这里的永远是 48 kHz —— 频段映射只算一次。
- *
- * 用的是乐鑫官方 esp-dsp（`espressif/esp-dsp`，REQUIRES 里的 `espressif__esp-dsp`）：
- *   dsps_fft2r_init_fc32()  —— 建旋转因子表（只建一次）
- *   dsps_wind_hann_f32()    —— 汉宁窗系数
- *   dsps_fft2r_fc32()       —— 基 2 复数 FFT（S31 上走 PIE 汇编 arp4 实现）
- *   dsps_bit_rev_fc32()     —— 该 FFT 是 DIF，输出是位反序，必须重排
- *   dsps_sqrtf_f32()        —— 幅度 = sqrt(re²+im²)
- *
- * 处理链严格按需求：收 PCM → dsp FFT → 归一化 → log 幅度 → 对数频率缩放
- * → 线性映射成柱高（**不做 gamma 压平**）。
- */
+/* 频谱从输出 PCM 取样，音频回调不能阻塞或调用 LVGL。 */
 #include "music_spectrum.h"
 
 #include <math.h>
@@ -46,7 +21,7 @@
 
 static const char *TAG = "music_spec";
 
-/* ---------------------------------------------------------------- 参数 */
+/* 参数 */
 
 /*
  * N 从 gmf_fft 时代的 512 提到 1024：esp-dsp 的 PIE 实现比 gmf_fft 快得多，
@@ -93,7 +68,7 @@ static const char *TAG = "music_spec";
 #error "CONFIG_DSP_MAX_FFT_SIZE 小于频谱 FFT 的 SPEC_N(1024)：menuconfig → DSP Library → Maximum FFT length 至少要 1024"
 #endif
 
-/* ---------------------------------------------------------------- 状态 */
+/* 状态 */
 
 static int16_t *s_ring;                 /* SPSC 环形缓冲（PSRAM 优先） */
 static uint32_t s_head;                 /* 生产者写（输出任务） */
@@ -126,7 +101,7 @@ static uint32_t s_starve_ticks;         /* 连续多少个周期一个 PCM 字�
 static bool s_starve_warned;            /* "没喂 PCM"只吼一次 */
 static bool internal_room(size_t bytes);  /* 定义在文件后半部分的"内存（懒分配）" */
 
-/* ---------------------------------------------------------------- 小工具 */
+/* 小工具 */
 
 static void bands_build(void)
 {
@@ -161,7 +136,7 @@ static void bars_apply_color(void)
     }
 }
 
-/* ---------------------------------------------------------------- PCM 回调（输出任务） */
+/* PCM 回调（输出任务） */
 
 static void spectrum_pcm_cb(const int16_t *pcm, size_t frames, void *user)
 {
@@ -179,7 +154,7 @@ static void spectrum_pcm_cb(const int16_t *pcm, size_t frames, void *user)
     __atomic_store_n(&s_head, head + (uint32_t)frames, __ATOMIC_RELEASE);
 }
 
-/* ---------------------------------------------------------------- 取最新一帧 */
+/* 取最新一帧 */
 
 /* 只取"最新的 N 个样本"，更早的直接丢掉（可视化不需要每一帧都画） */
 static int grab_latest(int16_t *dst)
@@ -206,7 +181,7 @@ static int grab_latest(int16_t *dst)
     return (int)avail;
 }
 
-/* ---------------------------------------------------------------- esp-dsp 初始化 */
+/* esp-dsp 初始化 */
 
 static bool fft_ready(void)
 {
@@ -218,7 +193,7 @@ static bool fft_ready(void)
     }
 
     /*
-     * 库自己 malloc 的表（N 个 float 的旋转因子 + 位反转表）也在**内部 RAM**，
+     * 库自己 malloc 的表（N 个 float 的旋转因子 + 位反转表）也在内部 RAM，
      * 所以先看余量：不够就先不建，别把 TLS 的 AES DMA / 蓝牙的最后一块抢走。
      */
     if (!internal_room(SPEC_N * sizeof(float))) {
@@ -244,7 +219,7 @@ static bool fft_ready(void)
     return true;
 }
 
-/* ---------------------------------------------------------------- 定时器（LVGL 任务） */
+/* 定时器（LVGL 任务） */
 
 static void spec_timer_cb(lv_timer_t *t)
 {
@@ -256,11 +231,7 @@ static void spec_timer_cb(lv_timer_t *t)
 
     const int got = grab_latest(s_frame);
 
-    /*
-     * 诊断：连续 3 s 一个样本都没收到，说明问题在**上游没喂 PCM**，
-     * 不是 FFT 画不出来 —— 这两种故障在界面上长得一模一样（柱子贴底不动），
-     * 没这行日志就只能靠猜。真机 2026-11 用户报"在线音乐上 FFT 不工作"就靠它定位。
-     */
+    /* 连续三秒无样本时检查上游 PCM 供给。 */
     if (got <= 0) {
         if (s_starve_ticks < SPEC_STARVE_TICKS) {
             s_starve_ticks++;
@@ -346,40 +317,9 @@ static void spec_timer_cb(lv_timer_t *t)
     }
 }
 
-/* ---------------------------------------------------------------- 内存（懒分配） */
+/* 内存（懒分配） */
 
-/*
- * ★ 频谱绝不能跟"必须拿内部 RAM"的东西抢内存。
- *
- * 只能放内部 RAM 的有两类，且都在开机阶段要：
- *   ① Wi-Fi / 蓝牙协议栈与控制器的内存池（main.cc 的 RADIO_MIN_INTERNAL = 32 KB，
- *      低于它宁可不起射频，否则控制器在错误路径里 panic）；
- *   ② mbedtls 的 AES/GCM —— 每次 TLS 写都要给 DMA 申请一块 16 字节对齐的内部缓冲
- *      （esp-idf/components/mbedtls/port/aes/dma/esp_aes_dma_core.c:270 的
- *      heap_caps_aligned_alloc(MALLOC_CAP_DMA)）。
- *
- * 2026-11 真机就是这样炸的（用户报"歌曲拉取失败"）：
- *     E (12817) esp-aes: Failed to allocate memory
- *     E (12818) esp-tls-mbedtls: write error :-0x0084
- *     E (12822) HTTP_CLIENT: Error write request
- *     W (12828) online: GET failed (ESP_ERR_HTTP_WRITE_DATA): https://<api-host>/user/account
- * 同一时刻蓝牙也挂（BT_SDP: SDP - Rcvd conn cnf with error: 0x4 -> A2DP FAILED）——
- * 这不是网络问题，是开机那二三十秒（Wi-Fi 建链 + 蓝牙连 A2DP + 账号歌单拉取同时来）
- * 内部 RAM 见底。旧实现恰好在 init 里一次拿走约 36 KB 内部 RAM
- * （ring 16 KB + FFT 输入 8 KB + 窗 4 KB + dsp 表/rev 表 8 KB），而 init 跑在
- * main() 的 app_music_register_apps() 里，**比射频初始化还早** —— 等于先把射频的
- * 口粮吃掉，再让它去连设备。
- *
- * 现行纪律：
- *   - 开机（init）**零分配**，只在播放器页建出来（attach）时才要内存；
- *   - 环形缓冲 / FFT 输入 / 汉宁窗（16 + 8 + 4 = 28 KB）**一律优先 PSRAM**：
- *     它们都是"每帧整块读写一遍"的批量数据，放 PSRAM 只慢一点点，而内部 RAM
- *     是 Wi-Fi/蓝牙协议栈、TLS 的 AES DMA、任务栈的救命资源（2026-11 用户：
- *     "这把 SRAM 搞了都崩溃了"）。PSRAM 真的没有才退回内部 RAM，再不够就不画；
- *   - esp-dsp 自己的表（旋转因子 4 KB + 位反转 2 KB）由库内部 malloc，拿的是
- *     内部 RAM；**离开播放器页会调 dsps_fft2r_deinit_fc32() 还回去**，
- *     所以"听歌时"才占这 6 KB。
- */
+/* 频谱缓冲优先使用 PSRAM，给无线协议栈和 TLS 留出内部内存。 */
 
 /* 内部 RAM 够不够：要求"分配之后至少还剩 SPEC_INTERNAL_RESERVE" */
 static bool internal_room(size_t bytes)
@@ -410,19 +350,7 @@ static bool spec_alloc(void)
     const size_t fft_bytes = 2u * SPEC_N * sizeof(float);
     const size_t win_bytes = SPEC_N * sizeof(float);
 
-    /*
-     * ★ 2026-11-16 改成 **PSRAM 优先**（用户："把 FFT 可视化的东西搬 PSRAM 去，
-     *   这把 SRAM 搞了都崩溃了"）。
-     *
-     *   FFT 输入缓冲必须 16 字节对齐：PIE 汇编（dsps_fft2r_fc32_arp4）做 128 位
-     *   向量读写，非对齐会直接异常，所以这里用 heap_caps_aligned_alloc(16, ...)。
-     *
-     *   PIE 读 PSRAM 是走 cache 的普通数据通路，架构上没问题；代价是每帧多读
-     *   ~12 KB（25 fps 下 ≈300 KB/s，PSRAM 200 MHz 八线完全吃得下）。
-     *   万一哪天在真机上发现 PIE 外部 RAM 取数有问题（现象是进播放器页立刻
-     *   crash / 非法指令），把下面两个 MALLOC_CAP_SPIRAM 换成 MALLOC_CAP_INTERNAL
-     *   即可退回（内部 RAM 里这块是 12 KB，撤掉 cJSON/mbedTLS 的大头之后放得下）。
-     */
+    /* 优先使用 PSRAM，避免挤占内部 DMA 堆。 */
     if (!s_fft) {
         s_fft = (float *)heap_caps_aligned_alloc(16, fft_bytes,
                                                  MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -461,7 +389,7 @@ static bool spec_alloc(void)
 }
 
 /*
- * 页面销毁时把内部 RAM 还给系统。**只还 FFT/窗**（它们只被 lv_timer 用，而 lv_timer
+ * 页面销毁时把内部 RAM 还给系统。只还 FFT/窗（它们只被 lv_timer 用，而 lv_timer
  * 已经在 detach 里删掉了）；环形缓冲留给输出任务的回调，删了会有 use-after-free 的
  * 窗口 —— 而且它本来就优先在 PSRAM，留着也不占内部 RAM。
  */
@@ -477,7 +405,7 @@ static void spec_free_internal(void)
     }
     /*
      * 还有一块容易被忘掉的内部 RAM：dsps_fft2r_init_fc32() 自己 malloc 的
-     * 旋转因子表（N 个 float = 4 KB）+ 位反转表（约 2 KB）。它俩是**库内全局**，
+     * 旋转因子表（N 个 float = 4 KB）+ 位反转表（约 2 KB）。它俩是库内全局，
      * 不调 deinit 就一直攥着，离开播放器页也不还。
      * 这里还回去（~6 KB），下次进页面由 fft_ready() 重新建。
      * 安全性：唯一的使用者是 s_timer，而 detach 已经先把它删掉了。
@@ -502,7 +430,7 @@ void music_spectrum_init(void)
     }
     s_enabled = (v != 0);
 
-    /* ★ 这里**一个字节都不分配**：本函数跑在 main() 的 app_music_register_apps()，
+    /* 这里一个字节都不分配：本函数跑在 main() 的 app_music_register_apps()，
      *   比 Wi-Fi/蓝牙初始化更早（见上面 SPEC_INTERNAL_RESERVE 的注释）。 */
 
     /* 页面没打开时 s_want_pcm 保持 false：回调立刻返回，零开销 */
@@ -561,7 +489,7 @@ void music_spectrum_detach(void)
 {
     s_want_pcm = false;
     if (s_timer) {
-        lv_timer_delete(s_timer);         /* ★ 必须自己删：timer 的 user_data 不是对象，
+        lv_timer_delete(s_timer);         /* 必须自己删：timer 的 user_data 不是对象，
                                            *   不随页面销毁而消失，留着就是野指针 */
         s_timer = NULL;
     }

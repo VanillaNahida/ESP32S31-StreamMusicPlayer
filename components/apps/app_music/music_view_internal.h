@@ -1,15 +1,4 @@
-/*
- * music_view_internal.h —— 视图层内部共享：播放器页控件指针的小结构 + 本地页分页常量
- *
- * ★ 为什么控件指针要装进**一个结构体**：
- *   `tick`（500 ms）与 `media_cmd_tick`（100 ms）两个定时器是**开机常驻、永不销毁**的，
- *   而播放器页会被路由 pop 掉 —— 页面销毁时必须把它们会碰到的**每一个**指针清掉，
- *   漏一个就是"定时器写已销毁对象"（概率性 hard fault，只在"退页→再进"复现）。
- *   装进结构体后收尾就是一次 memset，不可能漏。这就是原 app_music.cc 里那 17 行
- *   逐个置 NULL 的等价形式（且更不容易漏）。
- *
- * ⚠ 本头文件只给视图层的 .cc 用（含音乐 APP 自己的视图模块），不要让业务模块 include。
- */
+/* 视图层内部共享：播放器页控件指针的小结构 + 本地页分页常量 */
 #pragma once
 
 #include "lvgl.h"
@@ -30,11 +19,7 @@ typedef struct {
     lv_obj_t *cover_box;     /* 左栏封面容器（圆角 + 投影 + clip_corner 裁圆角） */
     lv_obj_t *cover_img;     /* 真封面（没解出来时隐藏） */
     lv_obj_t *cover_ph;      /* 默认占位封面（内置黑胶唱片位图；有真封面时藏起来） */
-    /*
-     * 封面左下角那个**很小的半透明胶囊**：渠道指示（本地播放 / QQ音乐 / 网易云）。
-     * 2026-11 用户要求"封面上不要有任何文字，仅允许左下角这个胶囊"，
-     * 所以原来那条'歌名 + 来源'的底部信息条（band_title / band_sub）已经删掉。
-     */
+    /* 封面左下角的音源标签。 */
     lv_obj_t *src_badge;
     int       src_badge_state;   /* 上次画的状态（-1 = 还没画过） */
     lv_obj_t *mode_btn;      /* 模式按钮里的图标 label */
@@ -50,7 +35,7 @@ typedef struct {
 } music_player_ctrls_t;
 
 /* 播放器页控件表（页面不在时全部为 NULL）。
- * ⚠ 歌词那一组控件不在这里 —— 它们归 music_view_lyric.cc 自己持有（见该头文件）。 */
+ * 歌词那一组控件不在这里 —— 它们归 music_view_lyric.cc 自己持有（见该头文件）。 */
 music_player_ctrls_t *music_player_ctrls(void);
 
 /* 本地页分页常量 */

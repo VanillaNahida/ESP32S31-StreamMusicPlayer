@@ -1,13 +1,4 @@
-/*
- * os_util.cc —— 纯逻辑工具的实现（无 ESP-IDF 依赖，可 host 编译单测）
- *
- * 全部逐字搬自原 online_service.cc，只改函数名（加 os_ 前缀）以便跨文件共享：
- *   str_copy      234–252
- *   id_from_url   261–271
- *   url_encode   1046–1062
- *   ext_from_sniff 1164–1183
- * 注释一律跟着函数搬（这些注释记的是"为什么这么写"，删了坑会复发）。
- */
+/* 纯逻辑工具的实现（无 ESP-IDF 依赖，可 host 编译单测） */
 #include "internal/os_util.h"
 
 #include <stdio.h>
