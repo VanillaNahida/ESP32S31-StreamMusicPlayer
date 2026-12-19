@@ -34,11 +34,7 @@ typedef struct {
     uint32_t rsv;
 } online_pl_hdr_t;
 
-/*
- * 布局断言：定长记录的字节偏移就是磁盘格式，任何一处改动都要连带升 version
- * （字段偏移见拆分蓝图 §C.2 —— 0 id / 4 title / 132 artist / 228 cover_url /
- *  548 audio_url / 868 lrc_url / 1188 rsv）。
- */
+// 即使结构体大小不变，字段偏移变化也须升级磁盘格式版本。
 _Static_assert(sizeof(online_rec_t) == 1252, "online_rec_t 布局变了：磁盘格式要升 version");
 _Static_assert(sizeof(online_pl_hdr_t) == 16, "online_pl_hdr_t 布局变了");
 

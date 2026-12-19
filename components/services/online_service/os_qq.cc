@@ -258,17 +258,7 @@ void os_qq_cred_clear(void)
     ESP_LOGI(TAG, "QQ credential cleared");
 }
 
-/*
- * 临期刷新。
- *
- * 判据（与 docs/qq-provider.md §3.2 一致）：
- *   - 凭证里同时有 musickey_create_time 与 key_expires_in 才谈得上"临期"；
- *   - 现在时刻 >= 到期时刻 - 10% 寿命 → 刷；
- *   - 距上次尝试不足 30 分钟 → 不刷（服务端还有 30 s 的按账号限频）。
- *
- * 设备没有 RTC 时 time(NULL) 是 1970：那时 now < create，判据自然不成立，
- * 行为退化成"不刷新"—— 凭证还能用就不该动它，这是安全的一侧。
- */
+// 仅在已知凭证寿命及到期时间时尝试临期刷新。
 esp_err_t os_qq_refresh_if_needed(void)
 {
     if (!os_qq_cred_load()) {

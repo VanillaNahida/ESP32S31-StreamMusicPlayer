@@ -83,7 +83,7 @@ esp_err_t http_get_text(const char *url, char **out, size_t *out_len, size_t max
 /*
  * 2026-11 新增：带任意一个请求头的 GET / POST（QQ 音乐用）。
  *
- * QQ 音乐的凭证走 `X-QQMusic-Credential: base64(JSON)`（见 docs/qq-provider.md §3.1），
+ * QQ 音乐的凭证走 `X-QQMusic-Credential: base64(JSON)`，
  * 和网易云的 cookie 头是同一个位置、同样的"只对自家 base 发"纪律 —— 所以这里不复制
  * 一套新的 302/重试/收发逻辑，而是把 http_get_text_hdr 里那条路径参数化：
  *   hdr_name/hdr_val 为空 = 不加头（等价于 http_get_text）；

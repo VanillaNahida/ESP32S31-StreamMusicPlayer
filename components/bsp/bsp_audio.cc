@@ -139,7 +139,7 @@ esp_err_t bsp_audio_set_sample_rate(uint32_t sample_rate_hz)
         .channel = 2,
         .sample_rate = sample_rate_hz,
     };
-    /* 改采样率前后都要静音再恢复，见 开发指南 6.6 */
+    /* 改采样率前后都要静音再恢复 */
     esp_err_t ret = esp_codec_dev_set_out_mute(s_dac, true);
     if (ret == ESP_OK) {
         ret = esp_codec_dev_open(s_dac, &fs);

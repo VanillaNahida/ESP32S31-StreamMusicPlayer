@@ -27,7 +27,6 @@ static lv_point_t  s_start;
 static lv_obj_t *s_hot[3];
 static int       s_hot_n;
 
-/* 提交判决：位移超过热区跨度 35% 或速度超过 450 px/s（开发指南 5.7） */
 static bool should_commit(int32_t dist, int32_t vel, int32_t span)
 {
     if (abs((int)dist) > span * 35 / 100) return true;

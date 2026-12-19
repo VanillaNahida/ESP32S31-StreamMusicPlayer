@@ -436,7 +436,7 @@ esp_err_t online_qq_radar_songs(online_song_t *out, size_t max, size_t *out_n);
 esp_err_t online_qq_search(const char *keyword, online_song_t **out, size_t *count, size_t max);
 
 /*
- * 播放地址：服务端 /qq/song/{mid}/play_url 已经把 CDN 拼好了（见 docs/qq-provider.md §5.1），
+ * 播放地址：服务端 /qq/song/{mid}/play_url 已经把 CDN 拼好了，
  * 固件直接拿来当流地址用。
  *   ESP_OK                 out 里是完整 https 地址
  *   ESP_ERR_NOT_FOUND      上游没有音源（无版权 / 非 VIP）—— 界面上提示"无播放权限"

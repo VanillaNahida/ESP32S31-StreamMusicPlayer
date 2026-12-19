@@ -17,12 +17,7 @@ static const char *TAG = "gallery";
 /* 相对"适应屏幕"最多放大几倍；再大就是马赛克 */
 #define GAL_MAX_MULT      4
 
-/*
- * GIF 的画布上限。1280 = 我们给 LVGL 的 AnimatedGIF.h 打补丁后的 MAX_WIDTH
- * （原值 480，gif.c 里硬判 iCanvasWidth > MAX_WIDTH 就 GIF_TOO_WIDE 直接失败）。
- * 托管组件更新会把那个补丁还原成 480，届时宽 GIF 会又开始"load failed" ——
- *   下面的日志会把画布尺寸打出来，一眼能看出是不是这个原因。见 docs/gallery.md §12。
- */
+// 画布宽度不能超过 LVGL AnimatedGIF 的 MAX_WIDTH。
 #define GAL_GIF_MAX_W     1280
 /* draw_buf 是整张画布的 RGB565：限到 ~2.3 MP（4.6 MB），再大 PSRAM 吃不住 */
 #define GAL_GIF_MAX_PIXELS (UI_W * UI_H * 6)

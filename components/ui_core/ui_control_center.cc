@@ -224,17 +224,7 @@ static void on_quick_off(lv_event_t *e)
 }
 static void on_cc_any_touch(lv_event_t *e) { (void)e; /* 展开时报告活动，推迟息屏 */ }
 
-/* ================================================================== 动画层
- *
- * 按 docs/UI-suggest.md 的建议：不做"停掉动画 A → 新建动画 B"，
- * 而是常驻一个弹簧，任何时刻只改 target，由物理继续推进：
- *
- *   s_spr_cc  值 = 面板 y 坐标   -UI_CC_PANEL_H（关） → 0（开）
- *
- * 位置/速度连续 ⇒ 打断不回跳、松手不顿；遮罩浓淡、可见性、可点性全部由
- * 同一次求值派生 ⇒ 物理上不可能失配。由此彻底消灭了旧实现里
- * "关闭动画被打断 → 透明遮罩残留吞触摸"的卡死路径。
- */
+// 面板和遮罩共用一个弹簧状态，中途反向时保留当前位置和速度。
 
 static ui_spring_t s_spr_cc;
 static bool       s_gesture_suspended;   /* 手势热区当前是否已挂起（避免每帧改 flag） */

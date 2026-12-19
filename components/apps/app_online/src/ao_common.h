@@ -1,10 +1,4 @@
-/*
- * ao_common.h —— app_online 拆分后的共用定义（请求种类 + 分页/容量常量）
- *
- * 这里只放"好几个 .cc 都要知道"的纯 POD 定义与数字常量。
- * 本头文件不许 include 任何 ui_* / lvgl 头：纯逻辑模块 `ao_model.cc` 也要
- *   include 它，必须保持"不依赖 LVGL"（见 docs/refactor/04_app_online.md §6.3）。
- */
+// ao_model 依赖此头文件，保持其独立于 LVGL。
 #pragma once
 
 #include <stdio.h>

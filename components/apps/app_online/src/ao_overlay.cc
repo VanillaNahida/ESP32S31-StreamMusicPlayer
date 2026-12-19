@@ -58,12 +58,6 @@ static void qr_show_png(uint8_t *png, size_t len)
     uint8_t *px = NULL;
     int w = 0;
     int h = 0;
-    /*
-     * 解不出来时把 PNG 的 IHDR 打一行：两家二维码的格式完全不一样 ——
-     *   网易云 = 8 bit 灰度/调色板、尺寸也大；
-     *   QQ     = 111x111、1 bit 灰度（实测，见 docs/qq-music.md §4.3）。
-     * 有了位深/颜色类型/尺寸，才能一眼判断是"解码器不支持这种形态"还是"字节根本不对"。
-     */
     const esp_err_t err = media_meta_image_mem_rgb565(png, len, QR_IMG_MAX_DIM, &px, &w, &h);
     if (err != ESP_OK || !px) {
         if (len >= 26 && png[0] == 0x89 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G') {

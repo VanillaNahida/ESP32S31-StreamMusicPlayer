@@ -1,4 +1,3 @@
-/* 桌面 APP 模块化注册（开发指南 5.8） */
 #pragma once
 
 #include "lvgl.h"

@@ -13,7 +13,7 @@ ESP32-S31 单芯片触摸音乐播放器：4.3" 800×480 屏 + LVGL 9，支持�
 | 解码 | vendored 组件 `libs/espaudiocore`（不是 ESP-GMF / esp_audio_simple_player） |
 | 重采样 | `espressif/esp_asrc`（S31 硬件 ASRC） |
 | 拼音 | `lvgl_pinyin_ime` + `libgooglepinyin`，词库放独立 `dict` 分区 |
-| 存储 | 16 MB Flash + 16 MB PSRAM；单 app 槽 **9.56 MB** + 独立 `fonts` 分区 **2.75 MB**（2026-11 把 2.73 MB 位图字体搬出 app，见 partitions.csv 与 docs/font-partition.md），无 OTA A/B |
+| 存储 | 16 MiB 或 32 MiB Flash，单 app 槽，无 OTA A/B。按实物选择[分区布局](docs/getting-started.md) |
 | 音频硬件 | ES8389（I2S TDM，48 kHz/16 bit）+ 扬声器 / BT A2DP / USB UAC |
 
 ## 2. 目录结构
@@ -44,7 +44,7 @@ components/
     play_state/          音量 / 曲目 / 进度的 NVS 记忆（防抖落盘）
   ui_font/               UI 位图字体加载器：从 fonts 分区 mmap（GB2312 + 日文，fallback 链）
 libs/espaudiocore/       解码库（vendored）
-docs/                    详细设计与踩坑记录（见第 7 节）
+docs/                    开发文档与计划（见第 8 节）
 tools/                   idf.ps1、字体/图标生成、代码检查
 ```
 
@@ -95,6 +95,14 @@ tools/                   idf.ps1、字体/图标生成、代码检查
 
 ## 6. 硬性约定
 
+### C++ 与注释
+
+- 项目 C++ 代码必须遵守 [Google C++ Style Guide](https://google.github.io/styleguide/cppguide.html)，包括命名、接口、头文件、资源管理和排版。格式化使用仓库根目录的 [.clang-format](.clang-format)。只格式化本次改动的代码，保留外部 API 规定的符号和签名。
+- 禁止 Agent 写无用注释。仅在代码无法清楚表达时说明接口契约、所有权、并发或硬件限制。禁止复述代码、记录用户原话、修改日期和调试过程，禁止添加装饰性分隔线或重复文件名的文件头。
+- 修改代码时删除失效注释。示例、长篇设计说明和待办放在对应文档中。
+
+### 界面与硬件
+
 - **LVGL 9 API**：不要用 v8 的 `lv_obj_del` / `lv_btn_create` / `lv_disp_*` 等。
 - UI 代码禁止出现 800 / 480 字面量，用 `ui_metrics.h` 的 `UI_W` / `UI_H`、
   百分比与 flex 布局。
@@ -126,14 +134,6 @@ tools/                   idf.ps1、字体/图标生成、代码检查
   和 FreeRTOS 任务栈；短任务栈太多会把池切碎，TLS 会报
   `esp-aes: Failed to allocate memory`。优先把可外置的任务栈搬走，而不是无限加池。
 
-## 8. 详细文档
+## 8. 开发文档
 
-- 音频架构与线程纪律：[docs/audio-stack.md](docs/audio-stack.md)
-- LVGL 布局踩坑：[docs/lvgl-pitfalls.md](docs/lvgl-pitfalls.md)
-- 大文件拆分说明：[docs/refactor/README.md](docs/refactor/README.md)
-- 串口诊断命令：[docs/serial-commands.md](docs/serial-commands.md)
-- USB 声卡：[docs/uac-audio.md](docs/uac-audio.md)
-- 图库：[docs/gallery.md](docs/gallery.md)
-- 字体分区与 mmap：[docs/font-partition.md](docs/font-partition.md)
-- QQ 音乐：[docs/qq-music.md](docs/qq-music.md)
-- 开发指南：[docs/方屏流媒体音乐播放器 开发指南.md](docs/方屏流媒体音乐播放器%20开发指南.md)
+从[文档目录](docs/README.md)进入对应主题。实现变动时同步更新说明。待办和已实现行为分开写，禁止把排障历史、会话记录或已完成的拆分方案塞回实现文档。

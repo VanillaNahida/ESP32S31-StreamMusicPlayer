@@ -214,7 +214,6 @@ static void info_fill(void)
     }
     set_row(8, buf);
 
-    /* 12) 位深（源位深；送给 codec 的恒为 16-bit，见 audio-stack.md §2） */
     if (bits) {
         if (bits > 16) {
             snprintf(buf, sizeof(buf), "%u bit（输出 16 bit）", (unsigned)bits);
